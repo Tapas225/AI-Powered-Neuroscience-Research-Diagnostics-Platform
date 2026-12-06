@@ -123,9 +123,22 @@ def build_pdf(path: Path, findings: Dict, session_id: str, patient_id: str, reco
             nrows.insert(0, ["Patient", f"{a['age']} y, {a.get('sex', '')}"])
         story += [_p("Clinical notes", S["h2"]), _table(nrows, [38 * mm, W - 38 * mm], header=False)]
 
+    pr = findings.get("prediction")
+    if pr:
+        story.append(_p("Seizure prediction (experimental)", S["h2"]))
+        if pr["alarms"]:
+            for a in pr["alarms"]:
+                story.append(_p(f"Alarm at {a['time_sec']:.0f}s: seizure expected {a['window_start_sec']:.0f}–"
+                                f"{a['window_end_sec']:.0f}s", S["body"]))
+        else:
+            story.append(_p("No pre-ictal alarm was raised.", S["body"]))
+        story.append(_p(f"SPH {pr['config']['sph_sec']:.0f}s, SOP {pr['config']['sop_sec']:.0f}s. "
+                        "Research only; prediction is far less reliable than detection.", S["meta"]))
+
     story.append(PageBreak())
     story.append(_p("Figures", S["h2"]))
     for key, title, width in [("overlay", "EEG with seizure-probability overlay", 178),
+                              ("risk", "Seizure prediction: pre-ictal risk and alarms", 178),
                               ("timeline", "Seizure probability over time", 178),
                               ("topomap", "Scalp activity maps of detected events", 150),
                               ("heatmap", "Channel activity heatmap", 178),

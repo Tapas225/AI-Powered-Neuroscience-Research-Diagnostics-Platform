@@ -96,7 +96,8 @@ def cmd_synth(args):
     from .data.recording import save_npz
 
     rec = make_synthetic_recording(duration_sec=args.duration, n_seizures=args.seizures,
-                                   seed=args.seed, recording_id=Path(args.out).stem)
+                                   seed=args.seed, recording_id=Path(args.out).stem,
+                                   seizure_gain=args.gain, preictal_sec=args.preictal)
     save_npz(rec, Path(args.out))
     print(f"wrote {args.out}  seizures={rec.seizures}")
 
@@ -245,6 +246,54 @@ def cmd_drift(args):
     print(f"Full report: {out}")
 
 
+def _load_recs(args, **synthetic_kw):
+    if args.source == "synthetic":
+        from .data import make_synthetic_cohort
+        return make_synthetic_cohort(n_patients=args.patients, recordings_per_patient=2, **synthetic_kw)
+    if not args.data_dir:
+        sys.exit("--data-dir is required for --source chbmit")
+    from .data.chbmit import load_chbmit
+    recs = list(load_chbmit(args.data_dir, patients=args.chb_patients, max_files_per_patient=args.max_files))
+    if not recs:
+        sys.exit(f"No CHB-MIT recordings found under {args.data_dir}")
+    return recs
+
+
+def cmd_benchmark(args):
+    from .evaluation import benchmark_table, lopo_benchmark
+
+    s = get_settings()
+    recs = _load_recs(args, duration_sec=600, gain_range=(22, 180) if args.hard else None)
+    params = {m: {"epochs": args.epochs} for m in args.models if MODELS[m].family == "deep" and args.epochs}
+    rep = lopo_benchmark(recs, args.models, params, s.preprocess, s.analysis, max_folds=args.max_folds)
+    out = s.model_dir.parent / "benchmark"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "benchmark.json").write_text(json.dumps(rep, indent=2, default=float))
+    table = benchmark_table(rep)
+    (out / "benchmark.md").write_text(f"# NeuroDx benchmark\n\n{rep['protocol']}; patients: "
+                                      f"{', '.join(rep['patients'])}\n\n{table}\n")
+    print(table)
+    print(f"\nSaved: {out / 'benchmark.json'}, {out / 'benchmark.md'}")
+
+
+def cmd_train_predictor(args):
+    from .prediction import PredictionConfig, train_predictor
+
+    s = get_settings()
+    cfg = PredictionConfig(sph_sec=args.sph, sop_sec=args.sop, interictal_gap_sec=args.gap,
+                           smoothing_sec=args.smoothing, threshold=args.threshold)
+    recs = _load_recs(args, duration_sec=1800, preictal_sec=args.sop + args.sph) \
+        if args.source == "synthetic" else _load_recs(args)
+    params = {"epochs": args.epochs} if MODELS[args.model].family == "deep" and args.epochs else {}
+    m = train_predictor(args.model, recs, s.model_dir, s.preprocess, cfg, args.test_patients, **params)
+    print(json.dumps({"saved_to": str(s.model_dir / "prediction" / m.name),
+                      "held_out_alarms": m.metrics["test_alarms"],
+                      "held_out_windows": m.metrics["test_windows"]}, indent=2, default=float))
+    a = m.metrics["test_alarms"]
+    if a.get("sensitivity", 0) <= a.get("chance_sensitivity", 0) + 0.1:
+        print("\nWarning: sensitivity is not clearly above chance for this alarm rate.")
+
+
 def cmd_serve(args):
     import uvicorn
     uvicorn.run("neurodx.api.app:app", host=args.host, port=args.port, reload=args.reload)
@@ -298,6 +347,8 @@ def main(argv=None):
     g.add_argument("--duration", type=float, default=600)
     g.add_argument("--seizures", type=int, default=1)
     g.add_argument("--seed", type=int, default=0)
+    g.add_argument("--gain", type=float, default=180.0, help="seizure amplitude (µV)")
+    g.add_argument("--preictal", type=float, default=0.0, help="seconds of synthetic pre-ictal signature")
     g.set_defaults(func=cmd_synth)
 
     fbp = sub.add_parser("feedback", help="give clinician feedback on a session (Phase 4)")
@@ -333,6 +384,34 @@ def main(argv=None):
     dr.add_argument("--model")
     dr.add_argument("--sessions", type=int, default=50)
     dr.set_defaults(func=cmd_drift)
+
+    bm = sub.add_parser("benchmark", help="leave-one-patient-out benchmark with event-level metrics")
+    bm.add_argument("--models", nargs="+", default=["rf", "svm", "eegnet"], choices=sorted(MODELS))
+    bm.add_argument("--source", choices=["synthetic", "chbmit"], default="synthetic")
+    bm.add_argument("--data-dir")
+    bm.add_argument("--chb-patients", nargs="*")
+    bm.add_argument("--max-files", type=int)
+    bm.add_argument("--max-folds", type=int, help="limit folds (patients held out) for a quick run")
+    bm.add_argument("--patients", type=int, default=5, help="synthetic: number of patients")
+    bm.add_argument("--hard", action="store_true", help="synthetic: seizure amplitude varies by patient")
+    bm.add_argument("--epochs", type=int, help="deep models: epochs")
+    bm.set_defaults(func=cmd_benchmark)
+
+    tp = sub.add_parser("train-predictor", help="train a seizure *prediction* model (pre-ictal vs inter-ictal)")
+    tp.add_argument("--model", choices=sorted(MODELS), default="rf")
+    tp.add_argument("--source", choices=["synthetic", "chbmit"], default="synthetic")
+    tp.add_argument("--data-dir")
+    tp.add_argument("--chb-patients", nargs="*")
+    tp.add_argument("--test-patients", nargs="*")
+    tp.add_argument("--max-files", type=int)
+    tp.add_argument("--patients", type=int, default=4)
+    tp.add_argument("--sph", type=float, default=300.0, help="prediction horizon, s")
+    tp.add_argument("--sop", type=float, default=1800.0, help="occurrence period, s")
+    tp.add_argument("--gap", type=float, default=3600.0, help="inter-ictal distance from seizures, s")
+    tp.add_argument("--smoothing", type=float, default=300.0, help="risk moving-average, s")
+    tp.add_argument("--threshold", type=float, default=0.5)
+    tp.add_argument("--epochs", type=int)
+    tp.set_defaults(func=cmd_train_predictor)
 
     sv = sub.add_parser("serve", help="start the API server")
     sv.add_argument("--host", default="127.0.0.1")

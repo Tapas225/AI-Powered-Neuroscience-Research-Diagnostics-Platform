@@ -25,7 +25,7 @@ RUN pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.0"
 COPY pyproject.toml README.md LICENSE ./
 COPY neurodx/ neurodx/
 COPY --from=web /web/dist neurodx/api/static/
-RUN pip install ".[aws,llm]" && useradd --create-home --uid 10001 neurodx \
+RUN pip install ".[aws,llm,auth]" && useradd --create-home --uid 10001 neurodx \
     && mkdir -p /data && chown neurodx /data
 USER neurodx
 VOLUME ["/data"]

@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { api } from "./api.js";
 import { Badge, Button, Card, ErrorNote, confidenceTone } from "./ui.jsx";
+import EEGViewer from "./EEGViewer.jsx";
 
-export default function SessionView({ session, onOpenPatient, onUpdated }) {
+export default function SessionView({ session, onOpenPatient, onUpdated, role }) {
   const f = session.findings || {};
   const sid = session.session_id;
   const [error, setError] = useState("");
@@ -54,6 +55,10 @@ export default function SessionView({ session, onOpenPatient, onUpdated }) {
         ) : <p className="text-sm text-slate-500">No events above threshold.</p>}
       </Card>
 
+      {session.signal_path !== undefined && <EEGViewer sessionId={sid} events={f.events || []} />}
+
+      {f.prediction && <PredictionCard p={f.prediction} />}
+
       {nar && (
         <Card title="Narrative" right={<span className="text-xs text-slate-500">{nar.writer}</span>}>
           <div className="text-sm space-y-2 leading-relaxed">
@@ -73,8 +78,29 @@ export default function SessionView({ session, onOpenPatient, onUpdated }) {
         </Card>
       )}
 
-      <FeedbackPanel session={session} onUpdated={onUpdated} />
+      {role === "viewer"
+        ? <Card title="Clinician feedback"><p className="text-sm text-slate-500">Feedback needs clinician access.</p></Card>
+        : <FeedbackPanel session={session} onUpdated={onUpdated} />}
     </div>
+  );
+}
+
+function PredictionCard({ p }) {
+  const ev = p.evaluation;
+  return (
+    <Card title={<>Seizure prediction <span className="text-xs font-normal text-slate-500">experimental</span></>}
+      right={<span className="text-xs text-slate-500">SPH {p.config.sph_sec}s · SOP {p.config.sop_sec}s</span>}>
+      {p.alarms.length ? (
+        <ul className="text-sm space-y-1">
+          {p.alarms.map((a, i) => (
+            <li key={i}><Badge tone="amber">alarm</Badge> at {a.time_sec.toFixed(0)} s → seizure expected
+              {" "}{a.window_start_sec.toFixed(0)}–{a.window_end_sec.toFixed(0)} s</li>
+          ))}
+        </ul>
+      ) : <p className="text-sm text-slate-500">No pre-ictal alarm (max risk {p.max_risk.toFixed(2)}).</p>}
+      {ev && <p className="text-xs text-slate-500 mt-2">Against annotations: {ev.predicted}/{ev.seizures} predicted,
+        {" "}{ev.false_alarms} false alarm(s).</p>}
+    </Card>
   );
 }
 

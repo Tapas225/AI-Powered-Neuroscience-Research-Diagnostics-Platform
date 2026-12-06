@@ -105,6 +105,15 @@ def train_model(name: str, recordings: List[EEGRecording], model_dir: Path,
     model.fit(train.X, train.y)
     test_proba = model.predict_proba(test.X)
     model.metrics["test"] = evaluate(test.y, test_proba)
+    # event-level threshold calibration on the held-out patients' full recordings.
+    # (Use `neurodx benchmark` for an unbiased estimate: there calibration never sees the test patient.)
+    from .evaluation import calibrate_threshold, score_recordings
+    held = set(map(str, test.groups))
+    test_recs = [r for r in recordings if str(r.meta.get("patient_id", r.recording_id)) in held]
+    if test_recs and any(r.seizures for r in test_recs):
+        cal = calibrate_threshold(score_recordings(model, test_recs, config))
+        model.metrics["calibrated_threshold"] = cal["threshold"]
+        model.metrics["calibration_curve"] = cal["curve"]
     model.metrics["test_patients"] = sorted(map(str, set(test.groups)))
     model.metrics["n_train_windows"] = int(len(train.y))
     # refit on everything so the deployed model sees all patients

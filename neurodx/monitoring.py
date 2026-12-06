@@ -38,6 +38,9 @@ def window_profile(X: np.ndarray, sfreq: float, max_windows: int = 300, seed: in
     `scale` (per-channel µV, from the Data Agent) restores physical amplitude."""
     if len(X) > max_windows:
         X = X[np.sort(np.random.default_rng(seed).choice(len(X), max_windows, replace=False))]
+    if len(X) > 128:                                   # bounded memory
+        return np.concatenate([window_profile(X[i:i + 128], sfreq, 128, seed, scale)
+                               for i in range(0, len(X), 128)])
     X = X.astype(np.float64)
     if scale is not None:
         X = X * np.asarray(scale, np.float64)[None, :, None]

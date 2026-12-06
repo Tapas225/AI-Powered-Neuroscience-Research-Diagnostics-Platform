@@ -7,10 +7,10 @@ from typing import Dict, Type
 
 from .base import SeizureModel
 from .classical import RandomForestModel, SVMModel
-from .deep import CNNModel, LSTMModel, RNNModel
+from .deep import CNNModel, EEGNetModel, LSTMModel, RNNModel
 
 MODELS: Dict[str, Type[SeizureModel]] = {
-    cls.name: cls for cls in (RandomForestModel, SVMModel, CNNModel, LSTMModel, RNNModel)
+    cls.name: cls for cls in (RandomForestModel, SVMModel, CNNModel, LSTMModel, RNNModel, EEGNetModel)
 }
 
 

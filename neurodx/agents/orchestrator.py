@@ -117,13 +117,38 @@ class Orchestrator(Agent):
                 self.log.warning("policy: skipping model %s (%s)", n, exc)
         return pool
 
+    def default_threshold(self) -> float:
+        """Calibrated threshold saved with the model (if enabled), else the config value."""
+        cal = (self.model.metrics or {}).get("calibrated_threshold")
+        if self.settings.use_calibrated_threshold and cal is not None:
+            return float(cal)
+        return float(self.settings.analysis.threshold)
+
     def _build_policy(self):
         from ..adaptive import AdaptivePolicy, Arm, make_arms
+        from ..adaptive.policy import DynamoDBPolicyStore
 
         a = self.settings.analysis
-        default = Arm(self.model.name, float(a.threshold), int(a.smoothing_windows))
-        return AdaptivePolicy(make_arms(self.pool), default, self.settings.policy_path,
-                              mode=self.settings.policy_mode)
+        thr = self.default_threshold()
+        default = Arm(self.model.name, thr, int(a.smoothing_windows))
+        grid = sorted({0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, round(thr, 2)})
+        store = (DynamoDBPolicyStore(self.settings.policy_table, self.settings.aws_region)
+                 if self.settings.policy_backend == "dynamodb" else None)
+        return AdaptivePolicy(make_arms(self.pool, thresholds=grid), default, self.settings.policy_path,
+                              mode=self.settings.policy_mode, store=store)
+
+    def _predictor(self):
+        if not hasattr(self, "_pred"):
+            self._pred = None
+            if self.settings.prediction:
+                try:
+                    from ..prediction import load_predictor
+                    self._pred = load_predictor(self.settings.model_dir, self.settings.prediction_model)
+                except FileNotFoundError:
+                    pass
+                except Exception as exc:
+                    self.log.warning("seizure predictor unavailable: %s", exc)
+        return self._pred
 
     def apply_feedback(self, session_id: str, feedback: Dict) -> Dict:
         """Record clinician feedback and update the adaptive policy."""
@@ -204,7 +229,14 @@ class Orchestrator(Agent):
                     session["probas_path"] = str(save_probabilities(
                         out_dir / "probabilities.npz", seg.starts, seg.window_sec, res.good, raws))
             else:
-                res = step("analysis_agent", self.analysis_agent, seg)
+                res = step("analysis_agent", self.analysis_agent, seg, self.default_threshold())
+            pred = self._predictor()
+            prediction = None
+            if pred is not None and len(seg):
+                from ..prediction import predict_recording
+                t0 = time.perf_counter()
+                prediction = predict_recording(pred[0], seg, pred[1], rec.seizures or None)
+                session["steps"].append({"agent": "prediction", "seconds": round(time.perf_counter() - t0, 3)})
             note_analysis = step("nlp_agent", self.nlp_agent, notes) if session["has_notes"] else None
             knowledge = None
             if literature:
@@ -212,6 +244,7 @@ class Orchestrator(Agent):
                 eeg_ctx["impression"] = self.diagnostics_agent.impression(eeg_ctx)
                 knowledge = step("knowledge_agent", self.knowledge_agent, eeg_ctx, note_analysis)
             self._monitor(session, seg, res)
+            session["signal_path"] = self._save_signal(session_id, seg, res)
             truth = rec.seizures if (use_annotations and rec.seizures) else None
             story = None
             if narrative:
@@ -221,7 +254,7 @@ class Orchestrator(Agent):
                              pre.get("literature"), loc)
             report = step("diagnostics_agent", self.diagnostics_agent, res, seg,
                           session_id, patient_id, truth, note_analysis, knowledge, story,
-                          session.get("policy"))
+                          session.get("policy"), prediction)
             session.update(status="completed", findings=report.findings,
                            report_html=str(report.html_path), report_json=str(report.json_path),
                            report_pdf=str(report.pdf_path) if report.pdf_path else None,
@@ -237,6 +270,20 @@ class Orchestrator(Agent):
         self.memory.save(session)
         self._emit(session)
         return session
+
+    def _save_signal(self, session_id: str, seg, res) -> Optional[str]:
+        """Preprocessed EEG (float16) + probabilities for the browser EEG viewer."""
+        if seg.signal is None:
+            return None
+        import numpy as np
+        out = self.settings.report_dir / session_id
+        out.mkdir(parents=True, exist_ok=True)
+        path = out / "signal.npz"
+        np.savez_compressed(path, signal=seg.signal.astype(np.float16), sfreq=seg.sfreq,
+                            ch_names=np.array(seg.ch_names), starts=seg.starts,
+                            window_sec=seg.window_sec, proba=res.proba.astype(np.float32),
+                            threshold=res.threshold)
+        return str(path)
 
     def _monitor(self, session: Dict, seg, res) -> None:
         if not self.settings.monitoring or not len(seg):

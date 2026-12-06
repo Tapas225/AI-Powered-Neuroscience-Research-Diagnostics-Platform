@@ -123,7 +123,7 @@ git clone https://github.com/Tapas225/AI-Powered-Neuroscience-Research-Diagnosti
 cd AI-Powered-Neuroscience-Research-Diagnostics-Platform
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"          # add ,aws for DynamoDB support
-pytest                            # 82 tests, ~35 s
+pytest                            # 97 tests, ~70 s
 ```
 
 ### Dashboard
@@ -136,8 +136,11 @@ docker compose up --build                             # http://localhost:8000/ap
 ```
 
 The dashboard covers the full loop: upload a recording (+ notes) → events, narrative,
-report / PDF / interactive links → clinician feedback → per-patient learned setting →
-model monitoring (drift + feedback score).
+report / PDF / interactive links → **EEG viewer** (paging, gain, jump to event, probability
+shading) → seizure-prediction alarms → clinician feedback → **patient timeline** and learned
+setting → model monitoring. On S3 deployments uploads go straight to S3 with live job status
+(upload % → queued → analysing → done). Sign in with a Cognito/OIDC token or an API key; the
+UI follows your role (viewers can't submit analyses or feedback).
 
 ### 60-second demo (no dataset needed)
 
@@ -177,6 +180,41 @@ After evaluation the model is refit on all patients and saved to `artifacts/mode
 ```bash
 neurodx analyze data/chbmit/chb01/chb01_03.edf --patient chb01 --model rf
 ```
+
+### 3b. Benchmark models properly
+
+```bash
+neurodx benchmark --models rf svm cnn eegnet --source chbmit --data-dir data/chbmit \
+    --chb-patients chb01 chb02 chb03 chb05 chb08          # artifacts/benchmark/benchmark.{json,md}
+neurodx benchmark --models rf svm eegnet --hard           # synthetic, amplitude varies by patient
+```
+
+Leave-one-patient-out: each patient is held out in turn; the decision threshold is calibrated on
+a *different* (inner validation) patient, and the held-out patient's full recordings are scored at
+natural seizure prevalence with **event-level** metrics: sensitivity, false alarms per hour,
+detection latency (plus window AUROC). `eegnet` is a compact EEGNet (≈1.4 k parameters) that
+tends to generalise across patients better than larger CNNs. `neurodx train` now also stores a
+calibrated threshold with the model, used as the default analysis setting.
+
+Synthetic `--hard` run (5 patients, seizure amplitude 23–121 µV, all folds): svm 14/14 · 0 FA/h,
+cnn 14/14 · 0 FA/h, eegnet 13/14 · 0 FA/h, rf 12/14 · 0 FA/h. This checks that the pipeline works;
+it says nothing about clinical performance. Run it on CHB-MIT for real numbers.
+
+### 3c. Seizure prediction (experimental)
+
+```bash
+neurodx train-predictor --model rf --source chbmit --data-dir data/chbmit --chb-patients chb01 \
+    --sph 300 --sop 1800 --gap 3600            # 5 min horizon, 30 min occurrence period
+```
+
+A second model is trained on **pre-ictal vs inter-ictal** windows (standard SPH/SOP definitions;
+the seizure must start between SPH and SPH+SOP after an alarm; alarms are refractory for one SOP).
+The causal risk curve and alarms appear in every report once a predictor exists. Evaluation reports
+sensitivity, false alarms per inter-ictal hour, warning time, time-in-warning and the
+**chance-level sensitivity** for the same alarm rate. A predictor that doesn't clearly beat chance is
+flagged. On synthetic data with an injected pre-ictal signature the predictor learns it (window AUROC
+≈0.6–0.7, 3/3 held-out seizures predicted); without one it stays at chance (AUROC ≈0.5, no alarms),
+which is the sanity check. Seizure prediction on real EEG is hard and usually patient-specific.
 
 ### 4. Add clinical notes and literature (Phase 2)
 
@@ -347,7 +385,14 @@ lints the SAM template, builds the Docker image and health-checks the container.
 
 | Variable | Default | |
 |---|---|---|
-| `NEURODX_API_KEY` | | require `X-API-Key` on every non-public endpoint |
+| `NEURODX_JWT_ISSUER` / `_AUDIENCE` | | accept Cognito / OIDC bearer tokens; roles from `cognito:groups` (viewer, clinician, admin) |
+| `NEURODX_API_KEY_SECRET` | | API key read from AWS Secrets Manager (cached 5 min, rotation-friendly) |
+| `NEURODX_API_KEY` | | API key from the environment (dev); grants `NEURODX_API_KEY_ROLE` (default clinician) |
+| `NEURODX_RATE_LIMIT` | | per-user POST limit, e.g. `30/minute` |
+| `NEURODX_AUDIT_PATH` | `artifacts/audit.jsonl` | audit trail file (always also logged as JSON to `neurodx.audit`) |
+| `NEURODX_POLICY_BACKEND` / `_POLICY_TABLE` | `file` | `dynamodb` = atomic per-arm counters, safe across hosts |
+| `NEURODX_PREDICTION` / `_PREDICTION_MODEL` | `1` / `rf` | use `<model_dir>/prediction/<name>` if trained |
+| `NEURODX_USE_CALIBRATED` | `1` | default threshold = the model's calibrated threshold |
 | `NEURODX_CORS_ORIGINS` | | comma list of browser origins allowed to call the API |
 | `NEURODX_S3_BUCKET` / `_S3_PREFIX` | | store raw data, reports, policy and monitoring in S3 |
 | `NEURODX_WORKER_FUNCTION` | | async jobs go to this Lambda (else run in-process) |
@@ -355,11 +400,18 @@ lints the SAM template, builds the Docker image and health-checks the container.
 | `NEURODX_METRICS` | `1` | emit EMF metric lines |
 | `NEURODX_MONITORING` | `1` | save drift samples per session |
 
-> **Before real patient data:** the stack encrypts data at rest and in transit and blocks public
-> S3 access, but it is not a compliance programme. Move the API key to Secrets Manager or use
-> Cognito/IAM auth, sign a BAA with AWS for PHI, de-identify uploads, restrict CORS, and review
-> who may give feedback that changes the adaptive policy. On several concurrent hosts the shared
-> policy file is last-writer-wins; move it to DynamoDB before scaling out.
+**Security.** The SAM stack creates a Cognito user pool (admin-created users only, strong
+passwords, optional MFA) with `viewer` / `clinician` / `admin` groups, a generated API key in
+Secrets Manager for service-to-service calls, a DynamoDB policy table with atomic updates, and
+per-user rate limits. Every access to patient data (view session / report / EEG, analyse,
+feedback, upload, job, denied request) is written to the audit trail with actor, role, IP and
+request id. The reviewer on feedback is the authenticated user, not a form field. `GET /audit`
+(admin) shows recent entries; the durable trail is the `neurodx.audit` log stream in CloudWatch.
+
+> **Before real patient data:** this is a solid technical baseline, not a compliance programme.
+> Sign a BAA with AWS for PHI, de-identify uploads, restrict CORS origins, add WAF in front of the
+> API, set up log retention / export for the audit trail, and decide who may give feedback that
+> changes the adaptive policy.
 
 ### 8. Run the API
 
@@ -382,6 +434,8 @@ neurodx serve                     # http://127.0.0.1:8000  (upload page)  ·  /d
 | `GET` | `/health` · `/ready` | liveness · readiness (model loads, memory reachable) |
 | `POST` | `/uploads` → `/jobs` | presigned S3 upload + async analysis (serverless / large files) |
 | `GET` | `/monitoring/drift` | data / prediction drift vs training + feedback score |
+| `GET` | `/sessions/{id}/eeg?start=&duration=` | downsampled EEG window for the viewer |
+| `GET` | `/me` · `/audit` | current identity and role · audit trail (admin) |
 
 ### Configuration (env vars)
 
@@ -433,15 +487,18 @@ neurodx/
 ├── llm/           Anthropic / Bedrock clients
 ├── viz.py         scalp topomaps, EEG probability overlay, Plotly timeline
 ├── pdf.py         ReportLab PDF export
-├── api/           FastAPI app, Lambda handlers, built dashboard (static/)
+├── api/           FastAPI app, security (auth/roles/rate limit/audit), Lambda handlers, dashboard
 ├── storage.py     local / S3 artifact store (presigned links, shared state)
 ├── monitoring.py  drift (PSI/KS) + feedback outcome tracking
+├── evaluation.py  event-level metrics, threshold calibration, leave-one-patient-out benchmark
+├── prediction.py  seizure prediction (SPH/SOP labels, causal risk, alarms, chance level)
 ├── observability.py JSON logs + CloudWatch EMF metrics
 ├── sagemaker_entry.py SageMaker script-mode training
 ├── features.py    line length, band powers, Hjorth, stats
 ├── training.py    dataset assembly, patient-wise split, metrics
 └── cli.py         neurodx train | analyze | demo | literature | feedback | policy |
-                   demo-feedback | select-model | drift | synth | serve
+                   demo-feedback | select-model | benchmark | train-predictor | drift |
+                   synth | serve
 frontend/          React + Vite + Tailwind dashboard
 deploy/            SAM template, Lambda Dockerfile, SageMaker launcher
 Dockerfile · docker-compose.yml · .github/workflows/ci.yml
@@ -455,8 +512,9 @@ near-perfect scores on it say nothing about clinical performance. Use CHB-MIT fo
 ### Next steps
 - Run the LLM writer live (Anthropic or Bedrock) and review its output against the template
 - Seizure prediction model on the pre-ictal labels (already produced by the Data Agent)
+- Run `neurodx benchmark` and `train-predictor` on CHB-MIT and publish the numbers
 - Deploy the SAM stack to a dev AWS account and run the async flow end to end
-- Move policy state to DynamoDB (conditional writes) before running several API hosts
+- Patient-specific predictors (train per patient once enough seizures are recorded)
 - Evaluate the NLP agent on an annotated note set (precision/recall per concept, negation accuracy)
 - Benchmark all five models on CHB-MIT (leave-one-patient-out) and pick thresholds per sensitivity target
 - Seizure *prediction* (pre-ictal windows) in addition to detection

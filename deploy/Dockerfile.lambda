@@ -8,7 +8,7 @@ ENV PIP_NO_CACHE_DIR=1 MPLCONFIGDIR=/tmp/matplotlib
 RUN pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.0"
 COPY pyproject.toml README.md LICENSE ${LAMBDA_TASK_ROOT}/
 COPY neurodx/ ${LAMBDA_TASK_ROOT}/neurodx/
-RUN pip install "${LAMBDA_TASK_ROOT}[aws,llm,lambda]"
+RUN pip install "${LAMBDA_TASK_ROOT}[aws,llm,lambda,auth]"
 # optional: bake models into the image
 COPY deploy/models/ /opt/neurodx/models/
 

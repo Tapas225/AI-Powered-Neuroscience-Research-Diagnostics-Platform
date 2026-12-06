@@ -94,7 +94,7 @@ class DataAgent(Agent):
         q75, q25 = np.percentile(x, [75, 25], axis=1, keepdims=True)
         scale = (q75 - q25) / 1.349
         scale[scale < 1e-9] = 1.0           # zero-filled / flat channels
-        z = np.clip((x - med) / scale, -self.cfg.clip_z, self.cfg.clip_z)
+        z = np.clip((x - med) / scale, -self.cfg.clip_z, self.cfg.clip_z).astype(np.float32)
         return (z, scale.ravel()) if return_scale else z
 
     def segment(self, x: np.ndarray, sfreq: float):
@@ -105,8 +105,10 @@ class DataAgent(Agent):
             raise ValueError(f"Recording ({n / sfreq:.1f}s) shorter than one window "
                              f"({self.cfg.window_sec}s)")
         idx = np.arange(0, n - win + 1, step)
-        windows = np.lib.stride_tricks.sliding_window_view(x, win, axis=1)[:, idx, :]
-        X = np.ascontiguousarray(windows.transpose(1, 0, 2)).astype(np.float32)
+        x = np.asarray(x, dtype=np.float32)
+        X = np.empty((len(idx), x.shape[0], win), dtype=np.float32)   # one float32 copy, no temps
+        for k, i in enumerate(idx):
+            X[k] = x[:, i:i + win]
         return X, idx / sfreq
 
     PHASES = ("inter-ictal", "pre-ictal", "ictal")
@@ -147,7 +149,7 @@ class DataAgent(Agent):
         x = self.resample(x, rec.sfreq)
         sfreq = self.cfg.target_sfreq
         x = self.filter(x, sfreq)
-        x, scale = self.normalize(x, return_scale=True)
+        x, scale = self.normalize(x, return_scale=True)          # float32 from here on
         scale = np.where(np.isin(self.cfg.channels, missing), 0.0, scale)
         X, starts = self.segment(x, sfreq)
         present = np.array([ch not in missing for ch in self.cfg.channels])

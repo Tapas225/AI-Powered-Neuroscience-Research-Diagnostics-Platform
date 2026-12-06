@@ -3,7 +3,7 @@ import { api } from "./api.js";
 import { Button, Card, ErrorNote } from "./ui.jsx";
 import SessionView from "./SessionView.jsx";
 
-export default function Analyze({ onOpenPatient }) {
+export default function Analyze({ onOpenPatient, health, role }) {
   const [file, setFile] = useState(null);
   const [patient, setPatient] = useState("");
   const [notes, setNotes] = useState("");
@@ -12,21 +12,28 @@ export default function Analyze({ onOpenPatient }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [session, setSession] = useState(null);
+  const [stage, setStage] = useState(null);
+  const useAsync = health?.storage === "s3";
 
   const valid = file && /^[A-Za-z0-9_-]{1,64}$/.test(patient);
 
   async function submit(e) {
     e.preventDefault();
-    setBusy(true); setError(""); setSession(null);
-    const form = new FormData();
-    form.append("file", file);
-    form.append("patient_id", patient);
-    form.append("notes", notes);
-    form.append("literature", String(literature));
-    form.append("narrative", String(narrative));
-    try { setSession(await api.analyze(form)); }
-    catch (err) { setError(err.message); }
-    finally { setBusy(false); }
+    setBusy(true); setError(""); setSession(null); setStage(null);
+    try {
+      if (useAsync) {        // large files: straight to S3, analysed by the worker
+        setSession(await api.analyzeAsync(file, { patient_id: patient, notes, literature, narrative }, setStage));
+      } else {
+        const form = new FormData();
+        form.append("file", file);
+        form.append("patient_id", patient);
+        form.append("notes", notes);
+        form.append("literature", String(literature));
+        form.append("narrative", String(narrative));
+        setSession(await api.analyze(form));
+      }
+    } catch (err) { setError(err.message); }
+    finally { setBusy(false); setStage(null); }
   }
 
   return (
@@ -62,7 +69,8 @@ export default function Analyze({ onOpenPatient }) {
           <Button type="submit" disabled={!valid || busy} className="w-full">
             {busy ? "Analyzing…" : "Run analysis"}
           </Button>
-          {busy && <p className="text-xs text-slate-500">Large recordings can take a minute.</p>}
+          {busy && <Progress stage={stage} async={useAsync} />}
+          {role === "viewer" && <p className="text-xs text-amber-700">Your role is viewer: analysing needs clinician access.</p>}
           <ErrorNote error={error} />
         </form>
       </Card>
@@ -79,10 +87,27 @@ export default function Analyze({ onOpenPatient }) {
         {busy && <Card><div className="h-40 animate-pulse bg-slate-100 rounded" /></Card>}
         {session && (
           <SessionView session={session} onOpenPatient={onOpenPatient}
-            onUpdated={(s) => setSession((old) => ({ ...old, ...s }))} />
+            onUpdated={(s) => setSession((old) => ({ ...old, ...s }))} role={role} />
         )}
       </div>
     </div>
   );
 }
 
+
+function Progress({ stage, async }) {
+  if (!async) return <p className="text-xs text-slate-500">Large recordings can take a minute.</p>;
+  const steps = [["upload", "Uploading"], ["queued", "Queued"], ["running", "Analysing"], ["completed", "Done"]];
+  const cur = steps.findIndex(([k]) => k === stage?.stage);
+  return (
+    <ol className="text-xs space-y-1">
+      {steps.map(([k, label], i) => (
+        <li key={k} className={i < cur ? "text-emerald-700" : i === cur ? "text-brand font-medium" : "text-slate-400"}>
+          {i < cur ? "✓" : i === cur ? "●" : "○"} {label}
+          {k === "upload" && i === cur && stage.progress != null && ` ${(stage.progress * 100).toFixed(0)}%`}
+          {k === "queued" && stage?.session_id && i <= cur && <span className="text-slate-400"> · {stage.session_id}</span>}
+        </li>
+      ))}
+    </ol>
+  );
+}

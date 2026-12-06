@@ -77,6 +77,12 @@ class Settings:
     feedback_path: Path = Path(_env("NEURODX_FEEDBACK_PATH", "artifacts/feedback.jsonl"))
     reward_fp_weight: float = float(_env("NEURODX_REWARD_FP", "1.0"))    # cost of a false alarm
     reward_fn_weight: float = float(_env("NEURODX_REWARD_FN", "2.0"))    # cost of a missed seizure
+    policy_backend: str = _env("NEURODX_POLICY_BACKEND", "file")         # file | dynamodb
+    policy_table: str = _env("NEURODX_POLICY_TABLE", "NeuroDxPolicy")
+    use_calibrated_threshold: bool = _env("NEURODX_USE_CALIBRATED", "1") not in ("0", "false", "False")
+    # --- seizure prediction -------------------------------------------------
+    prediction: bool = _env("NEURODX_PREDICTION", "1") not in ("0", "false", "False")
+    prediction_model: str = _env("NEURODX_PREDICTION_MODEL", "rf")    # under <model_dir>/prediction/
     # --- Phase 5: MLOps ----------------------------------------------------
     s3_bucket: str = _env("NEURODX_S3_BUCKET", "")        # set -> raw data + reports go to S3
     s3_prefix: str = _env("NEURODX_S3_PREFIX", "")

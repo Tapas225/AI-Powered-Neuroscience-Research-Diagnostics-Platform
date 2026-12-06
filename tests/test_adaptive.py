@@ -122,7 +122,7 @@ def test_feedback_loop_adapts_for_subtle_patient(settings, rf_model):
         thresholds.append(s["policy"]["arm"]["threshold"])
         r = orch.apply_feedback(s["session_id"], simulated_feedback(s["findings"]["events"], rec.seizures))
         rewards.append(r["outcome_of_used_setting"]["reward"])
-        assert r["arms_evaluated"] == 15
+        assert r["arms_evaluated"] == 21          # 7 thresholds x 3 smoothings
     assert thresholds[0] == 0.5                       # starts from defaults
     assert thresholds[-1] < 0.5                       # learned a more sensitive setting
     assert orch.memory.get(s["session_id"])["feedback"][0]["reviewer"] == "simulated-clinician"

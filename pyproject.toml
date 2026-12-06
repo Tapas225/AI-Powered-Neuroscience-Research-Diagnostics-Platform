@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "neurodx"
-version = "0.5.0"
+version = "0.6.0"
 description = "AI-powered neuroscience research & diagnostics platform (EEG seizure detection, clinical NLP, literature RAG, generative reports)"
 readme = "README.md"
 license = { text = "MIT" }
@@ -30,7 +30,8 @@ nlp = ["transformers>=4.40"]                           # transformer NER backend
 embeddings = ["sentence-transformers>=2.6"]            # neural literature ranking
 llm = ["anthropic>=0.40"]                              # Anthropic API report writer
 lambda = ["mangum>=0.17", "boto3>=1.26"]               # AWS Lambda entry points
-dev = ["pytest>=7", "httpx>=0.24"]
+auth = ["pyjwt[crypto]>=2.8"]                          # Cognito / OIDC bearer tokens
+dev = ["pytest>=7", "httpx>=0.24", "boto3>=1.26", "mangum>=0.17", "pyjwt[crypto]>=2.8"]
 
 [project.scripts]
 neurodx = "neurodx.cli:main"

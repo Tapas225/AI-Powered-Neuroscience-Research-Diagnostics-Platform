@@ -53,6 +53,30 @@ class RecurrentNet(nn.Module):
         return self.head(out.mean(dim=1)).squeeze(-1)
 
 
+class EEGNet(nn.Module):
+    """Compact CNN for EEG (Lawhern et al., 2018): temporal filters -> depthwise
+    spatial filters per temporal filter -> separable conv. Few parameters, so it
+    generalises better across patients than larger CNNs on small datasets."""
+
+    def __init__(self, n_channels: int, f1: int = 8, d: int = 2, f2: int = 16,
+                 kern: int = 64, dropout: float = 0.25):
+        super().__init__()
+        self.block1 = nn.Sequential(
+            nn.Conv2d(1, f1, (1, kern), padding=(0, kern // 2), bias=False),
+            nn.BatchNorm2d(f1),
+            nn.Conv2d(f1, f1 * d, (n_channels, 1), groups=f1, bias=False),   # depthwise spatial
+            nn.BatchNorm2d(f1 * d), nn.ELU(), nn.AvgPool2d((1, 4)), nn.Dropout(dropout))
+        self.block2 = nn.Sequential(
+            nn.Conv2d(f1 * d, f1 * d, (1, 16), padding=(0, 8), groups=f1 * d, bias=False),
+            nn.Conv2d(f1 * d, f2, 1, bias=False),                              # separable
+            nn.BatchNorm2d(f2), nn.ELU(), nn.AvgPool2d((1, 8)), nn.Dropout(dropout))
+        self.head = nn.Linear(f2, 1)
+
+    def forward(self, x):                     # (B, C, T)
+        x = self.block2(self.block1(x.unsqueeze(1)))
+        return self.head(x.mean(dim=(2, 3))).squeeze(-1)
+
+
 class _TorchModel(SeizureModel):
     family = "deep"
     defaults = {"epochs": 15, "batch_size": 64, "lr": 1e-3, "weight_decay": 1e-4, "seed": 0}
@@ -138,3 +162,11 @@ class RNNModel(_TorchModel):
 
     def build(self, n_channels):
         return RecurrentNet(n_channels, cell="rnn", hidden=48)
+
+
+class EEGNetModel(_TorchModel):
+    name = "eegnet"
+    defaults = {**_TorchModel.defaults, "epochs": 20, "lr": 2e-3}
+
+    def build(self, n_channels):
+        return EEGNet(n_channels)

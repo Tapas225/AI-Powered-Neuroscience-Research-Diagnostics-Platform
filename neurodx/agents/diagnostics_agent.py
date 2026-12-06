@@ -94,6 +94,26 @@ class DiagnosticsAgent(Agent):
         fig.tight_layout()
         return fig
 
+    def fig_risk(self, res: AnalysisResult, pred: Dict, truth) -> plt.Figure:
+        cfg = pred["config"]
+        t = res.starts + res.window_sec
+        fig, ax = plt.subplots(figsize=(11, 2.6))
+        ax.plot(t, pred["risk"], color="#7d3c98", lw=1.5, label="pre-ictal risk (causal)")
+        ax.axhline(cfg["threshold"], color="#c0392b", ls="--", lw=1, label="alarm threshold")
+        for k, a in enumerate(pred["alarms"]):
+            ax.axvline(a["time_sec"], color="#c0392b", lw=1.2)
+            ax.axvspan(a["window_start_sec"], a["window_end_sec"], color="#f5b7b1", alpha=0.35, lw=0,
+                       label="predicted onset window" if k == 0 else None)
+        for k, (on, off) in enumerate(truth or []):
+            ax.axvspan(on, off, color="#27ae60", alpha=0.35, lw=0, label="annotated seizure" if k == 0 else None)
+        ax.set_ylim(0, 1.05)
+        ax.set_xlim(0, t[-1] if len(t) else 1)
+        ax.set_xlabel("time (s)")
+        ax.set_ylabel("risk")
+        ax.legend(loc="upper left", ncol=4, fontsize=8, frameon=False, bbox_to_anchor=(0, 1.3))
+        fig.tight_layout()
+        return fig
+
     def fig_heatmap(self, res: AnalysisResult) -> plt.Figure:
         fig, ax = plt.subplots(figsize=(11, 4.2))
         end = res.starts[-1] + res.window_sec if len(res.starts) else 1
@@ -280,6 +300,25 @@ class DiagnosticsAgent(Agent):
                 f"below; automatically checked for citation validity and unsupported numbers.</p>{warn}")
 
     @staticmethod
+    def _prediction_html(p: Optional[Dict]) -> str:
+        if not p:
+            return ""
+        e, c = html.escape, p["config"]
+        if p["alarms"]:
+            rows = "".join(f"<li>Alarm at {a['time_sec']:.0f}s → seizure expected between "
+                           f"{a['window_start_sec']:.0f}s and {a['window_end_sec']:.0f}s</li>" for a in p["alarms"])
+            body = f"<ul>{rows}</ul>"
+        else:
+            body = "<p>No pre-ictal alarm was raised.</p>"
+        ev = p.get("evaluation")
+        evtxt = (f"<p><b>Against annotations:</b> {ev['predicted']}/{ev['seizures']} seizures preceded by a "
+                 f"correct alarm, {ev['false_alarms']} false alarm(s).</p>") if ev else ""
+        return (f"<h2>Seizure prediction <span class=meta>(experimental)</span></h2>{body}{evtxt}"
+                f"<p class=meta>Model {e(p['model'])}; horizon (SPH) {c['sph_sec']:.0f}s, occurrence period "
+                f"(SOP) {c['sop_sec']:.0f}s, max risk {p['max_risk']:.2f}. Prediction is much less reliable than "
+                f"detection and is shown for research only.</p>")
+
+    @staticmethod
     def _strategy_html(p: Optional[Dict]) -> str:
         if not p:
             return ""
@@ -321,6 +360,7 @@ class DiagnosticsAgent(Agent):
         figs = "".join(
             f"<h3>{e(title)}</h3><img alt='{key}' src='data:image/png;base64,{self._png_b64(figures[key])}'/>"
             for key, title in [("overlay", "EEG with seizure-probability overlay"),
+                               ("risk", "Seizure prediction: pre-ictal risk and alarms"),
                                ("timeline", "Seizure probability over time"),
                                ("topomap", "Scalp activity maps of detected events"),
                                ("heatmap", "Channel activity heatmap"),
@@ -362,6 +402,7 @@ Generated {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')} · Model <
 {self._notes_html(f.get("clinical_notes"))}
 <h2>Detected events</h2>
 <table><tr><th>#</th><th>Onset (s)</th><th>Offset (s)</th><th>Duration (s)</th><th>Peak P</th><th>Mean P</th><th>Most involved channels</th></tr>{rows}</table>
+{self._prediction_html(f.get("prediction"))}
 <h2>Figures</h2>{links_html}{figs}
 {self._literature_html(f.get("literature"))}
 {self._abstract_html(f.get("narrative"))}
@@ -377,7 +418,7 @@ Held-out model validation: {e(mv_txt)}.</p>{missing}
 
     def run(self, res: AnalysisResult, seg: Segments, session_id: str, patient_id: str,
             truth: Optional[List[Tuple[float, float]]] = None, notes=None,
-            knowledge=None, narrative=None, policy=None) -> DiagnosticReport:
+            knowledge=None, narrative=None, policy=None, prediction=None) -> DiagnosticReport:
         from .. import viz
 
         out = self.report_dir / session_id
@@ -392,6 +433,7 @@ Held-out model validation: {e(mv_txt)}.</p>{missing}
                                                    res.ch_names, res.events)),
             ("heatmap", lambda: self.fig_heatmap(res)),
             ("eeg", lambda: self.fig_eeg(seg, res)),
+            ("risk", lambda: self.fig_risk(res, prediction, truth) if prediction else None),
         ]
         for key, make in makers:
             try:
@@ -410,6 +452,8 @@ Held-out model validation: {e(mv_txt)}.</p>{missing}
             findings["narrative"] = narrative.to_dict()
         if policy is not None:
             findings["analysis_strategy"] = policy
+        if prediction is not None:
+            findings["prediction"] = {k: v for k, v in prediction.items() if k != "risk"}
         interactive_path = None
         if self.interactive and len(res.proba):
             interactive_path = viz.interactive_timeline(

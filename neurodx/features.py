@@ -28,8 +28,15 @@ def line_length(X: np.ndarray) -> np.ndarray:
     return np.abs(np.diff(X, axis=-1)).mean(axis=-1)
 
 
-def extract_features(X: np.ndarray, sfreq: float) -> np.ndarray:
-    """X: (n_windows, n_channels, n_samples) -> (n_windows, n_channels * 12)."""
+def extract_features(X: np.ndarray, sfreq: float, chunk: int = 128) -> np.ndarray:
+    """X: (n_windows, n_channels, n_samples) -> (n_windows, n_channels * 12).
+    Processed in chunks of windows so memory stays bounded for long recordings."""
+    if len(X) > chunk:
+        return np.concatenate([_features(X[i:i + chunk], sfreq) for i in range(0, len(X), chunk)])
+    return _features(X, sfreq)
+
+
+def _features(X: np.ndarray, sfreq: float) -> np.ndarray:
     X = X.astype(np.float64)
     ll = line_length(X)
     var = X.var(axis=-1)

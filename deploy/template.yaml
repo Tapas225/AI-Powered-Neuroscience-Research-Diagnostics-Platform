@@ -13,11 +13,15 @@ Parameters:
     Type: String
     Default: dev
     AllowedValues: [dev, staging, prod]
-  ApiKey:
+  EnableCognito:
     Type: String
-    NoEcho: true
-    MinLength: 24
-    Description: Shared secret clients send as X-API-Key (use Secrets Manager / Cognito for production)
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: Create a Cognito user pool (groups viewer / clinician / admin) for sign-in
+  RateLimit:
+    Type: String
+    Default: 30/minute
+    Description: Per-user limit on POST requests (in addition to API Gateway throttling)
   ModelName:
     Type: String
     Default: rf
@@ -38,6 +42,7 @@ Parameters:
     Default: ""
 
 Conditions:
+  UseCognito: !Equals [!Ref EnableCognito, "true"]
   HasModelUri: !Not [!Equals [!Ref ModelS3Uri, ""]]
   UseBedrock: !Equals [!Ref LlmProvider, bedrock]
   HasAlarmEmail: !Not [!Equals [!Ref AlarmEmail, ""]]
@@ -56,7 +61,13 @@ Globals:
         NEURODX_LLM: !Ref LlmProvider
         NEURODX_BEDROCK_MODEL_ID: !Ref BedrockModelId
         NEURODX_METRICS_NAMESPACE: !Sub NeuroDx/${Stage}
-        NEURODX_API_KEY: !Ref ApiKey
+        NEURODX_API_KEY_SECRET: !Ref ApiKeySecret          # service-to-service key, fetched at runtime
+        NEURODX_JWT_ISSUER: !If [UseCognito, !Sub "https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}", !Ref AWS::NoValue]
+        NEURODX_JWT_AUDIENCE: !If [UseCognito, !Ref UserPoolClient, !Ref AWS::NoValue]
+        NEURODX_POLICY_BACKEND: dynamodb
+        NEURODX_POLICY_TABLE: !Ref PolicyTable
+        NEURODX_RATE_LIMIT: !Ref RateLimit
+        NEURODX_AUDIT_PATH: /tmp/neurodx/audit.jsonl        # durable trail = CloudWatch (neurodx.audit)
 
 Resources:
   # ---------------- data ----------------
@@ -79,6 +90,71 @@ Resources:
           Projection: { ProjectionType: ALL }
       PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true }
       SSESpecification: { SSEEnabled: true }
+
+  PolicyTable:                       # adaptive policy: atomic per-arm counters, safe across hosts
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Sub NeuroDxPolicy-${Stage}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{ AttributeName: pk, AttributeType: S }]
+      KeySchema: [{ AttributeName: pk, KeyType: HASH }]
+      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true }
+      SSESpecification: { SSEEnabled: true }
+
+  ApiKeySecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: "NeuroDx service API key for the X-API-Key header, stored as JSON with key api_key"
+      GenerateSecretString:
+        SecretStringTemplate: "{}"
+        GenerateStringKey: api_key
+        PasswordLength: 40
+        ExcludePunctuation: true
+
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Condition: UseCognito
+    Properties:
+      UserPoolName: !Sub neurodx-${Stage}
+      AdminCreateUserConfig: { AllowAdminCreateUserOnly: true }   # no self sign-up
+      MfaConfiguration: OPTIONAL
+      EnabledMfas: [SOFTWARE_TOKEN_MFA]
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Condition: UseCognito
+    Properties:
+      UserPoolId: !Ref UserPool
+      GenerateSecret: false
+      ExplicitAuthFlows: [ALLOW_USER_SRP_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      PreventUserExistenceErrors: ENABLED
+      AccessTokenValidity: 1
+      IdTokenValidity: 1
+      TokenValidityUnits: { AccessToken: hours, IdToken: hours }
+
+  ViewerGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Condition: UseCognito
+    Properties: { UserPoolId: !Ref UserPool, GroupName: viewer, Precedence: 3 }
+  ClinicianGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Condition: UseCognito
+    Properties: { UserPoolId: !Ref UserPool, GroupName: clinician, Precedence: 2 }
+  AdminGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Condition: UseCognito
+    Properties: { UserPoolId: !Ref UserPool, GroupName: admin, Precedence: 1 }
 
   ArtifactsBucket:
     Type: AWS::S3::Bucket
@@ -137,8 +213,10 @@ Resources:
           NEURODX_WORKER_FUNCTION: !Ref WorkerFunction
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref SessionsTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref PolicyTable }
         - S3CrudPolicy: { BucketName: !Ref ArtifactsBucket }
         - LambdaInvokePolicy: { FunctionName: !Ref WorkerFunction }
+        - AWSSecretsManagerGetSecretValuePolicy: { SecretArn: !Ref ApiKeySecret }
       Events:
         Http:
           Type: HttpApi
@@ -157,6 +235,7 @@ Resources:
       EphemeralStorage: { Size: 4096 }
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref SessionsTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref PolicyTable }
         - S3CrudPolicy: { BucketName: !Ref ArtifactsBucket }
         - !If
           - UseBedrock
@@ -180,6 +259,7 @@ Resources:
       ImageConfig: { Command: ["neurodx.api.lambda_handler.drift"] }
       Policies:
         - DynamoDBReadPolicy: { TableName: !Ref SessionsTable }
+        - DynamoDBReadPolicy: { TableName: !Ref PolicyTable }
         - S3ReadPolicy: { BucketName: !Ref ArtifactsBucket }
       Events:
         Daily:
@@ -196,7 +276,7 @@ Resources:
       StageName: !Ref Stage
       CorsConfiguration:
         AllowOrigins: ["*"]
-        AllowHeaders: [content-type, x-api-key]
+        AllowHeaders: [content-type, x-api-key, authorization]
         AllowMethods: [GET, POST, OPTIONS]
       DefaultRouteSettings:
         ThrottlingBurstLimit: 20
@@ -271,6 +351,15 @@ Resources:
       AlarmActions: !If [HasAlarmEmail, [!Ref AlarmTopic], !Ref AWS::NoValue]
 
 Outputs:
+  ApiKeySecretArn:
+    Description: "aws secretsmanager get-secret-value --secret-id <arn> to read the service key"
+    Value: !Ref ApiKeySecret
+  UserPoolId:
+    Condition: UseCognito
+    Value: !Ref UserPool
+  UserPoolClientId:
+    Condition: UseCognito
+    Value: !Ref UserPoolClient
   ApiUrl:
     Value: !Sub https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com/${Stage}
   ArtifactsBucketName:
