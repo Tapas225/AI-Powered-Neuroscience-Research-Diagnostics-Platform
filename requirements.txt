@@ -1,0 +1,19 @@
+numpy>=1.23
+scipy>=1.9
+scikit-learn>=1.2
+matplotlib>=3.6
+joblib>=1.2
+mne>=1.4
+torch>=2.0
+fastapi>=0.100
+uvicorn>=0.22
+python-multipart>=0.0.6
+reportlab>=4.0
+pillow>=9
+# optional: LLM report writer
+# anthropic>=0.40
+# optional: DynamoDB session memory
+# boto3>=1.26
+# dev
+pytest>=7
+httpx>=0.24

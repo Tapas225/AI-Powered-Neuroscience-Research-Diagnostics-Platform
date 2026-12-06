@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "neurodx"
+version = "0.5.0"
+description = "AI-powered neuroscience research & diagnostics platform (EEG seizure detection, clinical NLP, literature RAG, generative reports)"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+dependencies = [
+    "numpy>=1.23",
+    "scipy>=1.9",
+    "scikit-learn>=1.2",
+    "matplotlib>=3.6",
+    "joblib>=1.2",
+    "mne>=1.4",
+    "torch>=2.0",
+    "fastapi>=0.100",
+    "uvicorn>=0.22",
+    "python-multipart>=0.0.6",
+    "reportlab>=4.0",
+    "pillow>=9",
+]
+
+[project.optional-dependencies]
+aws = ["boto3>=1.26"]                                  # DynamoDB memory, Bedrock embeddings
+nlp = ["transformers>=4.40"]                           # transformer NER backend
+embeddings = ["sentence-transformers>=2.6"]            # neural literature ranking
+llm = ["anthropic>=0.40"]                              # Anthropic API report writer
+lambda = ["mangum>=0.17", "boto3>=1.26"]               # AWS Lambda entry points
+dev = ["pytest>=7", "httpx>=0.24"]
+
+[project.scripts]
+neurodx = "neurodx.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["neurodx*"]
+
+[tool.setuptools.package-data]
+"neurodx.api" = ["static/**/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

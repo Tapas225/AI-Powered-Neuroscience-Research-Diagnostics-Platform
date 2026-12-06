@@ -1,0 +1,14 @@
+# Local stack:  docker compose up --build   ->  http://localhost:8000/app
+# Train a model once inside it:  docker compose run --rm api neurodx train --model rf
+services:
+  api:
+    build: .
+    ports: ["8000:8000"]
+    volumes: ["./artifacts:/data"]
+    environment:
+      NEURODX_MODEL: ${NEURODX_MODEL:-rf}
+      NEURODX_LLM: ${NEURODX_LLM:-template}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      NEURODX_API_KEY: ${NEURODX_API_KEY:-}          # set to require X-API-Key
+      NCBI_EMAIL: ${NCBI_EMAIL:-}
+    restart: unless-stopped

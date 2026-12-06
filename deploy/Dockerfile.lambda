@@ -1,0 +1,15 @@
+# Lambda container image (API + worker share it; the handler is chosen in template.yaml)
+#   docker build -f deploy/Dockerfile.lambda -t neurodx-lambda .
+# Trained models can be baked in (copy artifacts/models -> models/) or pulled at
+# cold start from NEURODX_MODEL_S3_URI.
+FROM public.ecr.aws/lambda/python:3.11
+
+ENV PIP_NO_CACHE_DIR=1 MPLCONFIGDIR=/tmp/matplotlib
+RUN pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.0"
+COPY pyproject.toml README.md LICENSE ${LAMBDA_TASK_ROOT}/
+COPY neurodx/ ${LAMBDA_TASK_ROOT}/neurodx/
+RUN pip install "${LAMBDA_TASK_ROOT}[aws,llm,lambda]"
+# optional: bake models into the image
+COPY deploy/models/ /opt/neurodx/models/
+
+CMD ["neurodx.api.lambda_handler.handler"]
