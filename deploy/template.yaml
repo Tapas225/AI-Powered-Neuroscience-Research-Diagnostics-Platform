@@ -1,0 +1,368 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  NeuroDx serverless deployment: HTTP API (API Gateway) -> API Lambda; async
+  analysis worker Lambda; DynamoDB PatientSessions; encrypted S3 bucket for raw
+  EEG, reports and shared state; CloudWatch logs, metrics (EMF), alarms and a
+  daily drift check. Research prototype - not for clinical use.
+
+  Deploy:  sam build --template deploy/template.yaml && sam deploy --guided
+
+Parameters:
+  Stage:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, staging, prod]
+  EnableCognito:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: Create a Cognito user pool (groups viewer / clinician / admin) for sign-in
+  RateLimit:
+    Type: String
+    Default: 30/minute
+    Description: Per-user limit on POST requests (in addition to API Gateway throttling)
+  ModelName:
+    Type: String
+    Default: rf
+    AllowedValues: [rf, svm, cnn, lstm, rnn]
+  ModelS3Uri:
+    Type: String
+    Default: ""
+    Description: Optional s3://bucket/prefix/ holding trained model folders (else baked into the image)
+  LlmProvider:
+    Type: String
+    Default: template
+    AllowedValues: [template, bedrock]
+  BedrockModelId:
+    Type: String
+    Default: ""
+  AlarmEmail:
+    Type: String
+    Default: ""
+
+Conditions:
+  UseCognito: !Equals [!Ref EnableCognito, "true"]
+  HasModelUri: !Not [!Equals [!Ref ModelS3Uri, ""]]
+  UseBedrock: !Equals [!Ref LlmProvider, bedrock]
+  HasAlarmEmail: !Not [!Equals [!Ref AlarmEmail, ""]]
+
+Globals:
+  Function:
+    Architectures: [x86_64]
+    MemorySize: 3008
+    Environment:
+      Variables:
+        NEURODX_MEMORY: dynamodb
+        NEURODX_DYNAMODB_TABLE: !Ref SessionsTable
+        NEURODX_S3_BUCKET: !Ref ArtifactsBucket
+        NEURODX_MODEL: !Ref ModelName
+        NEURODX_MODEL_S3_URI: !If [HasModelUri, !Ref ModelS3Uri, !Ref AWS::NoValue]
+        NEURODX_LLM: !Ref LlmProvider
+        NEURODX_BEDROCK_MODEL_ID: !Ref BedrockModelId
+        NEURODX_METRICS_NAMESPACE: !Sub NeuroDx/${Stage}
+        NEURODX_API_KEY_SECRET: !Ref ApiKeySecret          # service-to-service key, fetched at runtime
+        NEURODX_JWT_ISSUER: !If [UseCognito, !Sub "https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}", !Ref AWS::NoValue]
+        NEURODX_JWT_AUDIENCE: !If [UseCognito, !Ref UserPoolClient, !Ref AWS::NoValue]
+        NEURODX_POLICY_BACKEND: dynamodb
+        NEURODX_POLICY_TABLE: !Ref PolicyTable
+        NEURODX_RATE_LIMIT: !Ref RateLimit
+        NEURODX_AUDIT_PATH: /tmp/neurodx/audit.jsonl        # durable trail = CloudWatch (neurodx.audit)
+
+Resources:
+  # ---------------- data ----------------
+  SessionsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Sub PatientSessions-${Stage}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: patient_id, AttributeType: S }
+        - { AttributeName: session_id, AttributeType: S }
+      KeySchema:
+        - { AttributeName: patient_id, KeyType: HASH }
+        - { AttributeName: session_id, KeyType: RANGE }
+      GlobalSecondaryIndexes:
+        - IndexName: session_id-index
+          KeySchema: [{ AttributeName: session_id, KeyType: HASH }]
+          Projection: { ProjectionType: ALL }
+      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true }
+      SSESpecification: { SSEEnabled: true }
+
+  PolicyTable:                       # adaptive policy: atomic per-arm counters, safe across hosts
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Sub NeuroDxPolicy-${Stage}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{ AttributeName: pk, AttributeType: S }]
+      KeySchema: [{ AttributeName: pk, KeyType: HASH }]
+      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true }
+      SSESpecification: { SSEEnabled: true }
+
+  ApiKeySecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: "NeuroDx service API key for the X-API-Key header, stored as JSON with key api_key"
+      GenerateSecretString:
+        SecretStringTemplate: "{}"
+        GenerateStringKey: api_key
+        PasswordLength: 40
+        ExcludePunctuation: true
+
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Condition: UseCognito
+    Properties:
+      UserPoolName: !Sub neurodx-${Stage}
+      AdminCreateUserConfig: { AllowAdminCreateUserOnly: true }   # no self sign-up
+      MfaConfiguration: OPTIONAL
+      EnabledMfas: [SOFTWARE_TOKEN_MFA]
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Condition: UseCognito
+    Properties:
+      UserPoolId: !Ref UserPool
+      GenerateSecret: false
+      ExplicitAuthFlows: [ALLOW_USER_SRP_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      PreventUserExistenceErrors: ENABLED
+      AccessTokenValidity: 1
+      IdTokenValidity: 1
+      TokenValidityUnits: { AccessToken: hours, IdToken: hours }
+
+  ViewerGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Condition: UseCognito
+    Properties: { UserPoolId: !Ref UserPool, GroupName: viewer, Precedence: 3 }
+  ClinicianGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Condition: UseCognito
+    Properties: { UserPoolId: !Ref UserPool, GroupName: clinician, Precedence: 2 }
+  AdminGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Condition: UseCognito
+    Properties: { UserPoolId: !Ref UserPool, GroupName: admin, Precedence: 1 }
+
+  ArtifactsBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      VersioningConfiguration: { Status: Enabled }
+      OwnershipControls:
+        Rules: [{ ObjectOwnership: BucketOwnerEnforced }]
+      CorsConfiguration:            # browser uploads via presigned PUT
+        CorsRules:
+          - AllowedMethods: [PUT, GET]
+            AllowedOrigins: ["*"]
+            AllowedHeaders: ["*"]
+            MaxAge: 3000
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-unprocessed-uploads
+            Status: Enabled
+            Prefix: uploads/
+            ExpirationInDays: 30
+          - Id: tidy-old-versions
+            Status: Enabled
+            NoncurrentVersionExpiration: { NoncurrentDays: 30 }
+
+  ArtifactsBucketTlsOnly:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ArtifactsBucket
+      PolicyDocument:
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource: [!GetAtt ArtifactsBucket.Arn, !Sub "${ArtifactsBucket.Arn}/*"]
+            Condition: { Bool: { "aws:SecureTransport": "false" } }
+
+  # ---------------- compute ----------------
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      PackageType: Image
+      Timeout: 29                   # API Gateway integration limit; long work goes to the worker
+      ImageConfig: { Command: ["neurodx.api.lambda_handler.handler"] }
+      Environment:
+        Variables:
+          NEURODX_WORKER_FUNCTION: !Ref WorkerFunction
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref SessionsTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref PolicyTable }
+        - S3CrudPolicy: { BucketName: !Ref ArtifactsBucket }
+        - LambdaInvokePolicy: { FunctionName: !Ref WorkerFunction }
+        - AWSSecretsManagerGetSecretValuePolicy: { SecretArn: !Ref ApiKeySecret }
+      Events:
+        Http:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi }
+    Metadata:
+      DockerContext: ..
+      Dockerfile: deploy/Dockerfile.lambda
+      DockerTag: neurodx
+
+  WorkerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      PackageType: Image
+      Timeout: 900                  # up to 15 min per recording
+      ImageConfig: { Command: ["neurodx.api.lambda_handler.worker"] }
+      EphemeralStorage: { Size: 4096 }
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref SessionsTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref PolicyTable }
+        - S3CrudPolicy: { BucketName: !Ref ArtifactsBucket }
+        - !If
+          - UseBedrock
+          - Statement:
+              - Effect: Allow
+                Action: [bedrock:InvokeModel]
+                Resource: "*"
+          - !Ref AWS::NoValue
+      EventInvokeConfig:
+        MaximumRetryAttempts: 0     # failures are recorded on the session; don't double-run
+    Metadata:
+      DockerContext: ..
+      Dockerfile: deploy/Dockerfile.lambda
+      DockerTag: neurodx
+
+  DriftFunction:                    # daily data/prediction drift check -> EMF metrics
+    Type: AWS::Serverless::Function
+    Properties:
+      PackageType: Image
+      Timeout: 300
+      ImageConfig: { Command: ["neurodx.api.lambda_handler.drift"] }
+      Policies:
+        - DynamoDBReadPolicy: { TableName: !Ref SessionsTable }
+        - DynamoDBReadPolicy: { TableName: !Ref PolicyTable }
+        - S3ReadPolicy: { BucketName: !Ref ArtifactsBucket }
+      Events:
+        Daily:
+          Type: ScheduleV2
+          Properties: { ScheduleExpression: "rate(1 day)" }
+    Metadata:
+      DockerContext: ..
+      Dockerfile: deploy/Dockerfile.lambda
+      DockerTag: neurodx
+
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: !Ref Stage
+      CorsConfiguration:
+        AllowOrigins: ["*"]
+        AllowHeaders: [content-type, x-api-key, authorization]
+        AllowMethods: [GET, POST, OPTIONS]
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 20
+        ThrottlingRateLimit: 10
+
+  # ---------------- observability ----------------
+  ApiLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${ApiFunction}
+      RetentionInDays: 90
+  WorkerLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${WorkerFunction}
+      RetentionInDays: 90
+  DriftLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${DriftFunction}
+      RetentionInDays: 90
+
+  AlarmTopic:
+    Type: AWS::SNS::Topic
+    Condition: HasAlarmEmail
+    Properties:
+      Subscription: [{ Protocol: email, Endpoint: !Ref AlarmEmail }]
+
+  WorkerErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Analysis jobs are failing
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{ Name: FunctionName, Value: !Ref WorkerFunction }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmEmail, [!Ref AlarmTopic], !Ref AWS::NoValue]
+
+  SessionFailuresAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Pipeline sessions ending in status=failed (EMF metric)
+      Namespace: !Sub NeuroDx/${Stage}
+      MetricName: SessionFailed
+      Dimensions: [{ Name: Model, Value: !Ref ModelName }]
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmEmail, [!Ref AlarmTopic], !Ref AWS::NoValue]
+
+  DriftAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Input or prediction distribution has drifted from training (PSI > 0.25)
+      Namespace: !Sub NeuroDx/${Stage}
+      MetricName: MaxPSI
+      Dimensions: [{ Name: Model, Value: !Ref ModelName }]
+      Statistic: Maximum
+      Period: 86400
+      EvaluationPeriods: 1
+      Threshold: 0.25
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmEmail, [!Ref AlarmTopic], !Ref AWS::NoValue]
+
+Outputs:
+  ApiKeySecretArn:
+    Description: "aws secretsmanager get-secret-value --secret-id <arn> to read the service key"
+    Value: !Ref ApiKeySecret
+  UserPoolId:
+    Condition: UseCognito
+    Value: !Ref UserPool
+  UserPoolClientId:
+    Condition: UseCognito
+    Value: !Ref UserPoolClient
+  ApiUrl:
+    Value: !Sub https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com/${Stage}
+  ArtifactsBucketName:
+    Value: !Ref ArtifactsBucket
+  SessionsTableName:
+    Value: !Ref SessionsTable
