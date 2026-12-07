@@ -266,7 +266,17 @@ def cmd_benchmark(args):
     s = get_settings()
     recs = _load_recs(args, duration_sec=600, gain_range=(22, 180) if args.hard else None)
     params = {m: {"epochs": args.epochs} for m in args.models if MODELS[m].family == "deep" and args.epochs}
-    rep = lopo_benchmark(recs, args.models, params, s.preprocess, s.analysis, max_folds=args.max_folds)
+    if all(MODELS[m].family == "classical" for m in args.models):
+        # fast path: features computed once per recording (parallel, cached on disk)
+        from .evaluation import lopo_benchmark_cached
+        from .feature_cache import build_cache
+        cached = build_cache(recs, args.cache_dir or (s.model_dir.parent / "feature_cache"), s.preprocess,
+                             workers=args.workers)
+        ck = Path(args.cache_dir or (s.model_dir.parent / "feature_cache")) / "lopo_checkpoint.json"
+        rep = lopo_benchmark_cached(cached, args.models, params, s.analysis, max_folds=args.max_folds,
+                                    checkpoint=str(ck))
+    else:
+        rep = lopo_benchmark(recs, args.models, params, s.preprocess, s.analysis, max_folds=args.max_folds)
     out = s.model_dir.parent / "benchmark"
     out.mkdir(parents=True, exist_ok=True)
     (out / "benchmark.json").write_text(json.dumps(rep, indent=2, default=float))
@@ -293,6 +303,36 @@ def cmd_train_predictor(args):
     a = m.metrics["test_alarms"]
     if a.get("sensitivity", 0) <= a.get("chance_sensitivity", 0) + 0.1:
         print("\nWarning: sensitivity is not clearly above chance for this alarm rate.")
+
+
+def cmd_predict_patient(args):
+    """Patient-specific prediction, leave-one-seizure-out, on CHB-MIT timelines."""
+    from .data.chbmit import load_chbmit
+    from .feature_cache import build_cache
+    from .prediction import PredictionConfig
+    from .prediction_patient import build_timeline, patient_lso
+
+    s = get_settings()
+    cfg = PredictionConfig(sph_sec=args.sph, sop_sec=args.sop, smoothing_sec=args.smoothing,
+                           threshold=args.threshold, interictal_gap_sec=args.gap)
+    results = []
+    for pid in args.patients:
+        recs = list(load_chbmit(args.data_dir, patients=[pid], lazy=True))
+        cached = build_cache(recs, args.cache_dir or (s.model_dir.parent / "feature_cache"), s.preprocess,
+                             workers=args.workers)
+        tl = build_timeline(cached, Path(args.data_dir) / pid / f"{pid}-summary.txt")
+        r = patient_lso(tl, cfg, args.model, lead_gap_sec=args.lead_gap, interictal_gap_sec=args.gap)
+        results.append(r)
+        if r["status"] == "ok":
+            print(f"{pid}: {r['predicted']}/{r['evaluated_seizures']} seizures predicted, "
+                  f"{r['fpr_per_hour']:.2f} FA/h over {r['interictal_hours']:.1f} h, chance {r['chance_sensitivity']:.2f}, "
+                  f"p={r['p_value_vs_chance']:.3f}, window AUROC {r['window_auroc']:.2f}")
+        else:
+            print(f"{pid}: {r['status']} ({r})")
+    out = s.model_dir.parent / "prediction_patient_specific.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(results, indent=2, default=float))
+    print(f"Saved: {out}")
 
 
 def cmd_serve(args):
@@ -396,6 +436,8 @@ def main(argv=None):
     bm.add_argument("--patients", type=int, default=5, help="synthetic: number of patients")
     bm.add_argument("--hard", action="store_true", help="synthetic: seizure amplitude varies by patient")
     bm.add_argument("--epochs", type=int, help="deep models: epochs")
+    bm.add_argument("--workers", type=int, default=2, help="parallel feature extraction (classical models)")
+    bm.add_argument("--cache-dir", help="feature cache location (default artifacts/feature_cache)")
     bm.set_defaults(func=cmd_benchmark)
 
     tp = sub.add_parser("train-predictor", help="train a seizure *prediction* model (pre-ictal vs inter-ictal)")
@@ -413,6 +455,20 @@ def main(argv=None):
     tp.add_argument("--threshold", type=float, default=0.5)
     tp.add_argument("--epochs", type=int)
     tp.set_defaults(func=cmd_train_predictor)
+
+    pp = sub.add_parser("predict-patient", help="patient-specific seizure prediction (leave-one-seizure-out)")
+    pp.add_argument("--data-dir", required=True)
+    pp.add_argument("--patients", nargs="+", required=True)
+    pp.add_argument("--model", choices=["rf", "svm"], default="rf")
+    pp.add_argument("--sph", type=float, default=300.0)
+    pp.add_argument("--sop", type=float, default=1800.0)
+    pp.add_argument("--gap", type=float, default=3600.0, help="inter-ictal distance from any seizure, s")
+    pp.add_argument("--lead-gap", type=float, default=3600.0, help="seizure-free time before a leading seizure, s")
+    pp.add_argument("--smoothing", type=float, default=300.0)
+    pp.add_argument("--threshold", type=float, default=0.5)
+    pp.add_argument("--workers", type=int, default=2)
+    pp.add_argument("--cache-dir")
+    pp.set_defaults(func=cmd_predict_patient)
 
     sv = sub.add_parser("serve", help="start the API server")
     sv.add_argument("--host", default="127.0.0.1")

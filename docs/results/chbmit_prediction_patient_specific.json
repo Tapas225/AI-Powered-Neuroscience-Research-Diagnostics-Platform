@@ -1,0 +1,242 @@
+[
+  {
+    "patient": "chb01",
+    "status": "ok",
+    "model": "rf",
+    "config": {
+      "sph_sec": 300.0,
+      "sop_sec": 1800.0,
+      "interictal_gap_sec": 3600.0,
+      "smoothing_sec": 300.0,
+      "threshold": 0.5
+    },
+    "seizures_total": 7,
+    "leading_seizures": 5,
+    "evaluated_seizures": 5,
+    "predicted": 5,
+    "sensitivity": 1.0,
+    "false_alarms": 16,
+    "interictal_hours": 29.15,
+    "fpr_per_hour": 0.548885077186964,
+    "chance_sensitivity": 0.24000432658539306,
+    "p_value_vs_chance": 0.0007963341754475767,
+    "window_auroc": 0.8625188436029325,
+    "folds": [
+      {
+        "seizure_onset_h": 14.55,
+        "predicted": true,
+        "warning_sec": 2098.0,
+        "false_alarms": 2,
+        "interictal_hours": 5.83
+      },
+      {
+        "seizure_onset_h": 26.23,
+        "predicted": true,
+        "warning_sec": 2099.0,
+        "false_alarms": 4,
+        "interictal_hours": 5.83
+      },
+      {
+        "seizure_onset_h": 29.23,
+        "predicted": true,
+        "warning_sec": 1835.0,
+        "false_alarms": 2,
+        "interictal_hours": 5.83
+      },
+      {
+        "seizure_onset_h": 31.65,
+        "predicted": true,
+        "warning_sec": 915.0,
+        "false_alarms": 5,
+        "interictal_hours": 5.83
+      },
+      {
+        "seizure_onset_h": 37.09,
+        "predicted": true,
+        "warning_sec": 1026.0,
+        "false_alarms": 3,
+        "interictal_hours": 5.83
+      }
+    ]
+  },
+  {
+    "patient": "chb03",
+    "status": "ok",
+    "model": "rf",
+    "config": {
+      "sph_sec": 300.0,
+      "sop_sec": 1800.0,
+      "interictal_gap_sec": 3600.0,
+      "smoothing_sec": 300.0,
+      "threshold": 0.5
+    },
+    "seizures_total": 7,
+    "leading_seizures": 6,
+    "evaluated_seizures": 5,
+    "predicted": 2,
+    "sensitivity": 0.4,
+    "false_alarms": 6,
+    "interictal_hours": 30.35,
+    "fpr_per_hour": 0.19769357495881382,
+    "chance_sensitivity": 0.09411851022186668,
+    "p_value_vs_chance": 0.0730558499377309,
+    "window_auroc": 0.6505078665797215,
+    "folds": [
+      {
+        "seizure_onset_h": 14.6,
+        "predicted": false,
+        "warning_sec": null,
+        "false_alarms": 0,
+        "interictal_hours": 6.07
+      },
+      {
+        "seizure_onset_h": 17.0,
+        "predicted": false,
+        "warning_sec": null,
+        "false_alarms": 1,
+        "interictal_hours": 6.07
+      },
+      {
+        "seizure_onset_h": 98.41,
+        "predicted": true,
+        "warning_sec": 1960.0,
+        "false_alarms": 2,
+        "interictal_hours": 6.07
+      },
+      {
+        "seizure_onset_h": 99.58,
+        "predicted": false,
+        "warning_sec": null,
+        "false_alarms": 0,
+        "interictal_hours": 6.07
+      },
+      {
+        "seizure_onset_h": 101.34,
+        "predicted": true,
+        "warning_sec": 1699.0,
+        "false_alarms": 3,
+        "interictal_hours": 6.07
+      }
+    ]
+  },
+  {
+    "patient": "chb05",
+    "status": "ok",
+    "model": "rf",
+    "config": {
+      "sph_sec": 300.0,
+      "sop_sec": 1800.0,
+      "interictal_gap_sec": 3600.0,
+      "smoothing_sec": 300.0,
+      "threshold": 0.5
+    },
+    "seizures_total": 5,
+    "leading_seizures": 5,
+    "evaluated_seizures": 5,
+    "predicted": 0,
+    "sensitivity": 0.0,
+    "false_alarms": 4,
+    "interictal_hours": 29.85,
+    "fpr_per_hour": 0.1340033500837521,
+    "chance_sensitivity": 0.06480636515303606,
+    "p_value_vs_chance": 1.0,
+    "window_auroc": 0.578752653003213,
+    "folds": [
+      {
+        "seizure_onset_h": 22.47,
+        "predicted": false,
+        "warning_sec": null,
+        "false_alarms": 0,
+        "interictal_hours": 5.97
+      },
+      {
+        "seizure_onset_h": 29.67,
+        "predicted": false,
+        "warning_sec": null,
+        "false_alarms": 0,
+        "interictal_hours": 5.97
+      },
+      {
+        "seizure_onset_h": 33.02,
+        "predicted": false,
+        "warning_sec": null,
+        "false_alarms": 3,
+        "interictal_hours": 5.97
+      },
+      {
+        "seizure_onset_h": 34.06,
+        "predicted": false,
+        "warning_sec": null,
+        "false_alarms": 0,
+        "interictal_hours": 5.97
+      },
+      {
+        "seizure_onset_h": 39.04,
+        "predicted": false,
+        "warning_sec": null,
+        "false_alarms": 1,
+        "interictal_hours": 5.97
+      }
+    ]
+  },
+  {
+    "patient": "chb08",
+    "status": "ok",
+    "model": "rf",
+    "config": {
+      "sph_sec": 300.0,
+      "sop_sec": 1800.0,
+      "interictal_gap_sec": 3600.0,
+      "smoothing_sec": 300.0,
+      "threshold": 0.5
+    },
+    "seizures_total": 5,
+    "leading_seizures": 5,
+    "evaluated_seizures": 5,
+    "predicted": 3,
+    "sensitivity": 0.6,
+    "false_alarms": 10,
+    "interictal_hours": 11.05,
+    "fpr_per_hour": 0.9049773755656108,
+    "chance_sensitivity": 0.3639567328098723,
+    "p_value_vs_chance": 0.2572285623056475,
+    "window_auroc": 0.8388120976363589,
+    "folds": [
+      {
+        "seizure_onset_h": 13.22,
+        "predicted": true,
+        "warning_sec": 860.0,
+        "false_alarms": 3,
+        "interictal_hours": 2.21
+      },
+      {
+        "seizure_onset_h": 16.28,
+        "predicted": true,
+        "warning_sec": 1612.0,
+        "false_alarms": 0,
+        "interictal_hours": 2.21
+      },
+      {
+        "seizure_onset_h": 21.45,
+        "predicted": false,
+        "warning_sec": null,
+        "false_alarms": 0,
+        "interictal_hours": 2.21
+      },
+      {
+        "seizure_onset_h": 23.29,
+        "predicted": false,
+        "warning_sec": null,
+        "false_alarms": 2,
+        "interictal_hours": 2.21
+      },
+      {
+        "seizure_onset_h": 31.22,
+        "predicted": true,
+        "warning_sec": 809.0,
+        "false_alarms": 5,
+        "interictal_hours": 2.21
+      }
+    ]
+  }
+]
