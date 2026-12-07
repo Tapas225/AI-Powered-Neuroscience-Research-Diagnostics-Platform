@@ -190,3 +190,88 @@ def benchmark_table(rep: Dict) -> str:
                      f"{c['median_latency_sec']:.1f} | {r['window'].get('auroc', float('nan')):.3f} | "
                      f"{d['sensitivity']:.2f} | {d['fa_per_hour']:.2f} |")
     return "\n".join(lines)
+
+
+def lopo_benchmark_cached(cached: Sequence, models: Sequence[str], params: Optional[Dict[str, Dict]] = None,
+                          cfg: Optional[AnalysisConfig] = None, max_folds: Optional[int] = None,
+                          fa_cost_per_hour: float = 0.5, checkpoint: Optional[str] = None) -> Dict:
+    """Same protocol as `lopo_benchmark`, for classical models on a feature cache
+    (`neurodx.feature_cache.build_cache`): features are computed once per recording,
+    so the cost of each fold is model fitting and prediction only.
+    `checkpoint`: JSON file of finished folds; a re-run resumes where it stopped."""
+    import json
+    from pathlib import Path as _P
+    done: Dict[str, Dict] = {}
+    if checkpoint and _P(checkpoint).exists():
+        done = json.loads(_P(checkpoint).read_text())
+    cfg, params = cfg or AnalysisConfig(), params or {}
+    for m in models:
+        if create_model(m).family != "classical":
+            raise ValueError(f"{m} is not a classical model; use lopo_benchmark")
+    by_p: Dict[str, List] = {}
+    for c in cached:
+        by_p.setdefault(c.patient_id, []).append(c)
+    patients = sorted(by_p)
+    if len(patients) < 3:
+        raise ValueError("LOPO needs ≥3 patients")
+    folds = patients[:max_folds] if max_folds else patients
+
+    def train_xy(pats):
+        F = np.concatenate([c.features[c.train_idx] for p in pats for c in by_p[p]])
+        y = np.concatenate([c.y[c.train_idx] for p in pats for c in by_p[p]])
+        return F, y
+
+    def score(model, pats):
+        return [ScoredRecording(c.recording_id, c.patient_id, c.segments(),
+                                model.predict_proba_features(c.features), c.seizures)
+                for p in pats for c in by_p[p]]
+
+    results: Dict[str, Dict] = {}
+    for name in models:
+        per_fold, all_scored, t0 = [], [], time.perf_counter()
+        for test_p in folds:
+            key = f"{name}|{test_p}"
+            if key in done:
+                per_fold.append(done[key]["fold"])
+                continue
+            train_ps = [p for p in patients if p != test_p]
+            val_p = train_ps[patients.index(test_p) % len(train_ps)]
+            m_inner = create_model(name, **params.get(name, {})).fit_features(*train_xy([p for p in train_ps if p != val_p]))
+            cal = calibrate_threshold(score(m_inner, [val_p]), cfg, fa_cost_per_hour=fa_cost_per_hour)
+            model = create_model(name, **params.get(name, {})).fit_features(*train_xy(train_ps))
+            scored = score(model, [test_p])
+            all_scored += scored
+            fold = {"test_patient": test_p, "val_patient": val_p, "threshold": cal["threshold"],
+                    "default": summarise([event_counts(r.seg, r.proba, r.seizures, cfg.threshold, cfg) for r in scored]),
+                    "calibrated": summarise([event_counts(r.seg, r.proba, r.seizures, cal["threshold"], cfg) for r in scored]),
+                    **window_metrics(scored)}
+            per_fold.append(fold)
+            log.info("%s fold %s: thr %.2f sens %.2f fa/h %.2f", name, test_p, cal["threshold"],
+                     fold["calibrated"]["sensitivity"], fold["calibrated"]["fa_per_hour"])
+            if checkpoint:
+                done[key] = {"fold": fold,
+                             "y": np.concatenate([r.seg.y for r in scored]).astype(int).tolist(),
+                             "p": np.round(np.concatenate([r.proba for r in scored]), 4).tolist()}
+                tmp = _P(checkpoint).with_suffix(".tmp")
+                tmp.write_text(json.dumps(done, default=float))
+                tmp.replace(checkpoint)
+
+        def pooled(key):
+            return summarise([dict(seizures=f[key]["seizures"], detected=f[key]["detected"],
+                                   false_alarms=f[key]["false_alarms"], hours=f[key]["hours"],
+                                   latency=[f[key]["median_latency_sec"]] if f[key]["detected"] else [])
+                              for f in per_fold])
+        if checkpoint:       # window metrics over every fold, including resumed ones
+            ys = np.concatenate([np.array(done[f"{name}|{p}"]["y"]) for p in folds])
+            ps = np.concatenate([np.array(done[f"{name}|{p}"]["p"]) for p in folds])
+            window = ({"auroc": float(roc_auc_score(ys, ps)), "auprc": float(average_precision_score(ys, ps))}
+                      if len(np.unique(ys)) == 2 else {})
+        else:
+            window = window_metrics(all_scored)
+        results[name] = {"folds": per_fold, "pooled_default": pooled("default"),
+                         "pooled_calibrated": pooled("calibrated"), "window": window,
+                         "seconds": round(time.perf_counter() - t0, 1)}
+    ranking = sorted(results, key=lambda n: -event_score(results[n]["pooled_calibrated"], fa_cost_per_hour))
+    return {"protocol": "leave-one-patient-out; threshold calibrated on an inner validation patient; feature cache",
+            "patients": patients, "folds": len(folds), "fa_cost_per_hour": fa_cost_per_hour,
+            "ranking": ranking, "models": results}

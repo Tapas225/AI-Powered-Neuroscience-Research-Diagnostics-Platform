@@ -81,19 +81,23 @@ The project is designed with a layered scope, allowing for iterative development
 
 ## 📊 Results on real EEG (CHB-MIT)
 
-First real-data run, 5 patients (chb01/02/03/05/08), 26 seizures, ~40 h of EEG, **leave-one-patient-out**
-(each patient scored by models that never saw them):
+**Seizure detection, all 24 cases, leave-one-patient-out** (312 files, ~400 h of EEG, 183 seizures; each case is scored
+by a Random Forest trained on the other 23, with the alarm threshold set on a different case):
 
-| model | seizures detected | false alarms / h | median latency |
-|---|---|---|---|
-| Random Forest | **25/26 (96 %)** | **0.65** | 6 s |
-| SVM | 22/26 (85 %) | 0.55 | 4 s |
-| EEGNet | 25/26 (96 %) | 2.10 | 8 s |
+| | seizures detected | false alarms / h | median latency | window AUROC |
+|---|---|---|---|---|
+| Random Forest, calibrated threshold | **91/183 (50 %)** | **0.40** | 7 s | 0.881 |
+| Random Forest, threshold 0.5 | 107/183 (58 %) | 1.40 | 3 s | |
 
-Cross-patient seizure *prediction* did **not** beat chance meaningfully (window AUROC 0.55; 50 % vs 41 % chance), as
-the literature would lead you to expect; it needs patient-specific training. Details, per-patient tables, caveats and
-citations: [`docs/results/CHBMIT_RESULTS.md`](docs/results/CHBMIT_RESULTS.md). Small sample, research prototype, not a
-medical device.
+It works well (≥80 % detected, ≤0.5 false alarms/h) for 10 of 24 cases and poorly for cases with many short or atypical
+seizures (chb06, chb12, chb13, chb15, chb16). The earlier 5-case run (25/26 detected, 0.65/h) was optimistic.
+
+**Patient-specific seizure prediction** (leave-one-seizure-out, warning 5–35 min ahead): 10/20 leading seizures
+predicted over 4 patients. Clearly above chance for chb01 (5/5, 0.55 false alarms/h, p = 0.001), suggestive for chb03 and
+chb08, no better than chance for chb05. Cross-patient prediction was at chance.
+
+Per-case tables, caveats, comparison with published work and citations:
+[`docs/results/CHBMIT_RESULTS.md`](docs/results/CHBMIT_RESULTS.md). Research prototype, not a medical device.
 
 ## 🚀 End Result
 
@@ -525,17 +529,13 @@ It makes the pipeline runnable anywhere, but its seizures are much easier than r
 near-perfect scores on it say nothing about clinical performance. Use CHB-MIT for real numbers.
 
 ### Next steps
-- Run the LLM writer live (Anthropic or Bedrock) and review its output against the template
-- Seizure prediction model on the pre-ictal labels (already produced by the Data Agent)
-- Extend the CHB-MIT benchmark to all 24 cases (full recordings, not just seizure files)
-- Patient-specific seizure predictors (leave-one-seizure-out within a patient)
+- Patient-specific detectors (or fine-tuning the cross-patient model on a few minutes of each child's EEG) for the cases where cross-patient detection fails
+- Score full multi-day recordings for every case (false-alarm rates here use a sample of seizure-free files)
+- Patient-specific prediction on more patients with ≥5 leading seizures
 - Longer / GPU training for the deep models (EEGNet is under-trained at 15 CPU epochs)
+- Run the LLM writer live (Anthropic or Bedrock) and review its output against the template
 - Deploy the SAM stack to a dev AWS account and run the async flow end to end
-- Patient-specific predictors (train per patient once enough seizures are recorded)
 - Evaluate the NLP agent on an annotated note set (precision/recall per concept, negation accuracy)
-- Benchmark all five models on CHB-MIT (leave-one-patient-out) and pick thresholds per sensitivity target
-- Seizure *prediction* (pre-ictal windows) in addition to detection
-- Sample-level onset refinement and per-patient threshold calibration
 - MLflow (or SageMaker Experiments) run tracking
 
 ## 🤝 Contributing

@@ -29,11 +29,18 @@ class _FeatureModel(SeizureModel):
         return extract_features(X, self.sfreq)
 
     def fit(self, X, y):
-        self.pipeline.fit(self.features(X), y)
-        return self
+        return self.fit_features(self.features(X), y)
 
     def predict_proba(self, X):
-        return self.pipeline.predict_proba(self.features(X))[:, 1]
+        return self.predict_proba_features(self.features(X))
+
+    # precomputed-feature path (benchmarks cache features once per recording)
+    def fit_features(self, F, y):
+        self.pipeline.fit(F, y)
+        return self
+
+    def predict_proba_features(self, F):
+        return self.pipeline.predict_proba(F)[:, 1]
 
     def _save_weights(self, path: Path):
         joblib.dump(self.pipeline, path / "model.joblib")

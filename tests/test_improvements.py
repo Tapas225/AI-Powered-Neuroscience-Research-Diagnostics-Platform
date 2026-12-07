@@ -308,3 +308,77 @@ def test_eeg_endpoint_and_patient_summary(client, recording):
     rows = c.get("/patients/pe/sessions").json()
     assert rows[0]["n_events"] >= 1 and rows[0]["peak_probability"] > 0.5 and rows[0]["reviewed"] is False
     assert c.get("/health").json()["storage"] == "local"
+
+
+def test_cached_lopo_matches_direct(tmp_path):
+    from neurodx.evaluation import lopo_benchmark_cached
+    from neurodx.feature_cache import build_cache
+    recs = make_synthetic_cohort(n_patients=3, recordings_per_patient=1, duration_sec=300, seed=2)
+    cached = build_cache(recs, tmp_path, workers=1)
+    assert len(cached) == 3 and cached[0].features.shape[1] == 18 * 12
+    again = build_cache(recs, tmp_path, workers=1)                 # served from disk
+    np.testing.assert_array_equal(again[0].features, cached[0].features)
+    rep = lopo_benchmark_cached(cached, ["rf"], {"rf": {"n_estimators": 30, "n_jobs": 1}}, max_folds=2)
+    f = rep["models"]["rf"]["folds"]
+    assert [x["test_patient"] for x in f] == ["syn00", "syn01"] and all(x["val_patient"] != x["test_patient"] for x in f)
+    assert rep["models"]["rf"]["pooled_calibrated"]["sensitivity"] >= 0.5
+    with pytest.raises(ValueError):
+        lopo_benchmark_cached(cached, ["cnn"])
+    ck = tmp_path / "ck.json"                                       # resumable
+    a = lopo_benchmark_cached(cached, ["rf"], {"rf": {"n_estimators": 30, "n_jobs": 1}}, max_folds=1, checkpoint=str(ck))
+    b = lopo_benchmark_cached(cached, ["rf"], {"rf": {"n_estimators": 30, "n_jobs": 1}}, max_folds=2, checkpoint=str(ck))
+    assert b["models"]["rf"]["folds"][0] == a["models"]["rf"]["folds"][0] and len(b["models"]["rf"]["folds"]) == 2
+    assert "auroc" in b["models"]["rf"]["window"]
+
+
+SUMMARY = """File Name: chb77_01.edf
+File Start Time: 22:30:00
+File End Time: 23:30:00
+Number of Seizures in File: 0
+
+File Name: chb77_02.edf
+File Start Time: 23:30:05
+File End Time: 24:30:05
+Number of Seizures in File: 0
+
+File Name: chb77_03.edf
+File Start Time: 00:30:10
+File End Time: 1:30:10
+Number of Seizures in File: 1
+Seizure Start Time: 100 seconds
+Seizure End Time: 140 seconds
+"""
+
+
+def test_parse_file_times_handles_midnight_and_24h_stamps():
+    from neurodx.prediction_patient import parse_file_times
+    t = parse_file_times(SUMMARY)
+    assert t["chb77_01.edf"] == (81000.0, 84600.0)
+    assert t["chb77_02.edf"] == (84605.0, 88205.0)                 # "24:30:05" stays on the same clock
+    assert t["chb77_03.edf"][0] == pytest.approx(88210.0)           # 00:30:10 next day
+    starts = [v[0] for v in t.values()]
+    assert starts == sorted(starts)
+
+
+def test_patient_specific_prediction_protocol(tmp_path):
+    from neurodx.feature_cache import build_cache
+    from neurodx.prediction_patient import build_timeline, patient_lso
+
+    cfg = PredictionConfig(sph_sec=30, sop_sec=300, smoothing_sec=60)
+    recs, lines = [], []
+    for i in range(6):                                              # 6 consecutive 30-min files
+        r = make_synthetic_recording(duration_sec=1800, n_seizures=1 if i % 2 else 0, seed=50 + i,
+                                     preictal_sec=330, recording_id=f"chb77_{i + 1:02d}")
+        r.meta["patient_id"] = "chb77"
+        recs.append(r)
+        h0 = i * 1800
+        lines.append(f"File Name: chb77_{i + 1:02d}.edf\nFile Start Time: {10 + h0 // 3600}:{(h0 % 3600) // 60:02d}:00\n"
+                     f"File End Time: {10 + (h0 + 1800) // 3600}:{((h0 + 1800) % 3600) // 60:02d}:00\n")
+    (tmp_path / "s.txt").write_text("\n".join(lines))
+    tl = build_timeline(build_cache(recs, tmp_path / "c", workers=1), tmp_path / "s.txt")
+    assert len(tl.seizures) == 3 and np.all(np.diff(tl.t) > 0)
+    r = patient_lso(tl, cfg, "rf", lead_gap_sec=600, interictal_gap_sec=300,
+                    model_params={"n_estimators": 60, "n_jobs": 1})
+    assert r["status"] == "ok" and r["evaluated_seizures"] >= 2
+    assert 0 <= r["sensitivity"] <= 1 and r["interictal_hours"] > 0 and 0 <= r["p_value_vs_chance"] <= 1
+    assert r["window_auroc"] > 0.6                                  # learns the injected signature

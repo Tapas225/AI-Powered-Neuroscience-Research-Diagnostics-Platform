@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "neurodx"
-version = "0.6.1"
+version = "0.7.0"
 description = "AI-powered neuroscience research & diagnostics platform (EEG seizure detection, clinical NLP, literature RAG, generative reports)"
 readme = "README.md"
 license = { text = "MIT" }
