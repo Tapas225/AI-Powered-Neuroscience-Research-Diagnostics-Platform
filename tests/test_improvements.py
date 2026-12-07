@@ -99,6 +99,19 @@ def test_alarms_refractory_and_evaluation():
     ev = evaluate_alarms(alarms, [(alarms[0] + 10, alarms[0] + 40)], 1800, CFG)   # inside the SPH
     assert ev["predicted"] == 0 and ev["false_alarms"] == 1
     assert chance_sensitivity(1.0, 1800) == pytest.approx(1 - np.exp(-0.5))
+    ev = evaluate_alarms(alarms, [], 1800, CFG)                          # seizure-free recording
+    assert ev["false_alarms"] == 1 and ev["interictal_hours"] == 0.5 and np.isnan(ev["sensitivity"])
+
+
+def test_seizure_free_recording_is_evaluated():
+    from neurodx.prediction import predict_recording
+
+    class M:
+        name = "m"
+        def predict_proba(self, X):
+            return np.ones(len(X))
+    out = predict_recording(M(), _seg(300), CFG, [])
+    assert out["evaluation"]["false_alarms"] >= 1 and out["evaluation"]["seizures"] == 0
 
 
 def test_predictor_learns_signature_but_not_noise(tmp_path):

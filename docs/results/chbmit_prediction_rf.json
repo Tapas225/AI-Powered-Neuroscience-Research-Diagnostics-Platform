@@ -1,0 +1,25 @@
+{
+  "saved_to": "artifacts/models/prediction/rf",
+  "held_out_alarms": {
+    "seizures": 14,
+    "predicted": 7,
+    "alarms": 48,
+    "false_alarms": 41,
+    "sensitivity": 0.5,
+    "fpr_per_hour": 3.179033883848957,
+    "interictal_hours": 12.897,
+    "chance_sensitivity": 0.4113002458961542
+  },
+  "held_out_windows": {
+    "n": 12007.0,
+    "positives": 3767.0,
+    "accuracy": 0.5842425251936371,
+    "precision": 0.3515151515151515,
+    "sensitivity": 0.3849216883461641,
+    "specificity": 0.6753640776699029,
+    "f1": 0.3674607197161683,
+    "threshold": 0.5,
+    "auroc": 0.5494639833402492,
+    "auprc": 0.34754834258990264
+  }
+}

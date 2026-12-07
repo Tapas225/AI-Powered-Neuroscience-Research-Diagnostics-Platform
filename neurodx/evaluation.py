@@ -90,8 +90,11 @@ def score_recordings(model: SeizureModel, recordings: Sequence[EEGRecording],
     out = []
     for rec in recordings:
         seg = agent.run(rec)
+        proba = model.predict_proba(seg.X)
+        # keep only what event metrics need; raw windows of hour-long files are large
+        seg.X, seg.signal = np.empty((len(seg.starts), 0, 0), np.float32), None
         out.append(ScoredRecording(rec.recording_id, str(rec.meta.get("patient_id", rec.recording_id)),
-                                   seg, model.predict_proba(seg.X), list(rec.seizures)))
+                                   seg, proba, list(rec.seizures)))
     return out
 
 
@@ -127,6 +130,14 @@ def lopo_benchmark(recordings: Sequence[EEGRecording], models: Sequence[str],
     if len(patients) < 3:
         raise ValueError("LOPO needs ≥3 patients (train, inner validation, test)")
     folds = patients[:max_folds] if max_folds else patients
+    # preprocess every recording's training windows once (model-independent), not once per fold
+    from .training import WindowDataset
+    cache = {id(r): build_dataset([r], pre) for r in recordings}
+
+    def windows(pats):
+        parts = [cache[id(r)] for p in pats for r in by_patient[p]]
+        return WindowDataset(np.concatenate([d.X for d in parts]), np.concatenate([d.y for d in parts]),
+                             np.concatenate([d.groups for d in parts]))
     results: Dict[str, Dict] = {}
     for name in models:
         per_fold, all_scored, t0 = [], [], time.perf_counter()
@@ -135,12 +146,12 @@ def lopo_benchmark(recordings: Sequence[EEGRecording], models: Sequence[str],
             val_p = train_ps[(patients.index(test_p)) % len(train_ps)]
             inner = [p for p in train_ps if p != val_p]
             # 1) inner model -> calibrate threshold on the validation patient
-            ds_inner = build_dataset([r for p in inner for r in by_patient[p]], pre)
+            ds_inner = windows(inner)
             m_inner = create_model(name, sfreq=pre.target_sfreq, **params.get(name, {})).fit(ds_inner.X, ds_inner.y)
             cal = calibrate_threshold(score_recordings(m_inner, by_patient[val_p], pre), cfg,
                                       fa_cost_per_hour=fa_cost_per_hour)
             # 2) final model on all training patients -> evaluate held-out patient
-            ds = build_dataset([r for p in train_ps for r in by_patient[p]], pre)
+            ds = windows(train_ps)
             model = create_model(name, sfreq=pre.target_sfreq, **params.get(name, {})).fit(ds.X, ds.y)
             scored = score_recordings(model, by_patient[test_p], pre)
             all_scored += scored

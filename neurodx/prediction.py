@@ -139,8 +139,8 @@ def predict_recording(model: SeizureModel, seg: Segments, cfg: PredictionConfig,
                        "window_start_sec": round(a + cfg.sph_sec, 1),
                        "window_end_sec": round(a + cfg.sph_sec + cfg.sop_sec, 1)} for a in alarms],
            "risk": risk}
-    if seizures:
-        dur = float(seg.starts[-1] + seg.window_sec)
+    if seizures is not None:      # [] = annotated seizure-free: still counts false alarms
+        dur = float(seg.starts[-1] + seg.window_sec) if len(seg.starts) else 0.0
         out["evaluation"] = evaluate_alarms(alarms, seizures, dur, cfg)
     return out
 
@@ -165,7 +165,7 @@ def train_predictor(name: str, recordings: Sequence[EEGRecording], model_dir, pr
     evals = []
     for rec in recordings:
         if str(rec.meta.get("patient_id", rec.recording_id)) in test_ids:
-            evals.append(predict_recording(model, agent.run(rec), cfg, rec.seizures)["evaluation"])
+            evals.append(predict_recording(model, agent.run(rec), cfg, list(rec.seizures))["evaluation"])
     agg = {k: sum(e[k] for e in evals) for k in ("seizures", "predicted", "alarms", "false_alarms")}
     hours = sum(e["interictal_hours"] for e in evals)
     agg.update(sensitivity=agg["predicted"] / agg["seizures"] if agg["seizures"] else float("nan"),

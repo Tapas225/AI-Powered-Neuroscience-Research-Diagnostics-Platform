@@ -79,6 +79,22 @@ The project is designed with a layered scope, allowing for iterative development
 - **Frontend**: A React dashboard for data upload, results visualization, and report downloads.
 - **✅ AI Domains Covered**: MLOps, Cloud-Native Deployment, Observability.
 
+## 📊 Results on real EEG (CHB-MIT)
+
+First real-data run, 5 patients (chb01/02/03/05/08), 26 seizures, ~40 h of EEG, **leave-one-patient-out**
+(each patient scored by models that never saw them):
+
+| model | seizures detected | false alarms / h | median latency |
+|---|---|---|---|
+| Random Forest | **25/26 (96 %)** | **0.65** | 6 s |
+| SVM | 22/26 (85 %) | 0.55 | 4 s |
+| EEGNet | 25/26 (96 %) | 2.10 | 8 s |
+
+Cross-patient seizure *prediction* did **not** beat chance meaningfully (window AUROC 0.55; 50 % vs 41 % chance), as
+the literature would lead you to expect; it needs patient-specific training. Details, per-patient tables, caveats and
+citations: [`docs/results/CHBMIT_RESULTS.md`](docs/results/CHBMIT_RESULTS.md). Small sample, research prototype, not a
+medical device.
+
 ## 🚀 End Result
 
 A single, comprehensive platform that is:
@@ -196,9 +212,8 @@ detection latency (plus window AUROC). `eegnet` is a compact EEGNet (≈1.4 k pa
 tends to generalise across patients better than larger CNNs. `neurodx train` now also stores a
 calibrated threshold with the model, used as the default analysis setting.
 
-Synthetic `--hard` run (5 patients, seizure amplitude 23–121 µV, all folds): svm 14/14 · 0 FA/h,
-cnn 14/14 · 0 FA/h, eegnet 13/14 · 0 FA/h, rf 12/14 · 0 FA/h. This checks that the pipeline works;
-it says nothing about clinical performance. Run it on CHB-MIT for real numbers.
+Real CHB-MIT results are in [`docs/results/CHBMIT_RESULTS.md`](docs/results/CHBMIT_RESULTS.md) (summary above).
+Recordings are read lazily from disk, so benchmarks over many hour-long EDF files stay within a few GB of RAM.
 
 ### 3c. Seizure prediction (experimental)
 
@@ -512,7 +527,9 @@ near-perfect scores on it say nothing about clinical performance. Use CHB-MIT fo
 ### Next steps
 - Run the LLM writer live (Anthropic or Bedrock) and review its output against the template
 - Seizure prediction model on the pre-ictal labels (already produced by the Data Agent)
-- Run `neurodx benchmark` and `train-predictor` on CHB-MIT and publish the numbers
+- Extend the CHB-MIT benchmark to all 24 cases (full recordings, not just seizure files)
+- Patient-specific seizure predictors (leave-one-seizure-out within a patient)
+- Longer / GPU training for the deep models (EEGNet is under-trained at 15 CPU epochs)
 - Deploy the SAM stack to a dev AWS account and run the async flow end to end
 - Patient-specific predictors (train per patient once enough seizures are recorded)
 - Evaluate the NLP agent on an annotated note set (precision/recall per concept, negation accuracy)

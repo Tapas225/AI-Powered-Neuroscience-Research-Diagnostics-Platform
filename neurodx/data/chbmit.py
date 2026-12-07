@@ -9,11 +9,14 @@ Layout expected: <root>/chbXX/chbXX-summary.txt and <root>/chbXX/chbXX_YY.edf
 """
 from __future__ import annotations
 
+import logging
 import re
 from pathlib import Path
 from typing import Dict, Iterator, List, Optional, Sequence, Tuple
 
-from .recording import EEGRecording, load_edf
+from .recording import EEGRecording, LazyEDFRecording, load_edf
+
+log = logging.getLogger("neurodx.data")
 
 _FILE_RE = re.compile(r"File Name:\s*(\S+\.edf)", re.I)
 _START_RE = re.compile(r"Seizure(?:\s+\d+)?\s+Start Time:\s*(\d+(?:\.\d+)?)\s*seconds", re.I)
@@ -50,7 +53,7 @@ def find_patient_dirs(root: Path) -> List[Path]:
 
 
 def iter_patient_recordings(patient_dir: Path, only_with_seizures: bool = False,
-                            max_files: Optional[int] = None) -> Iterator[EEGRecording]:
+                            max_files: Optional[int] = None, lazy: bool = False) -> Iterator[EEGRecording]:
     patient_dir = Path(patient_dir)
     summaries = list(patient_dir.glob("*-summary.txt"))
     if not summaries:
@@ -63,8 +66,15 @@ def iter_patient_recordings(patient_dir: Path, only_with_seizures: bool = False,
         path = patient_dir / fname
         if not path.exists():
             continue
-        rec = load_edf(path, seizures=seizures)
-        rec.meta["patient_id"] = patient_dir.name
+        try:
+            if lazy:
+                rec = LazyEDFRecording(path, seizures, {"patient_id": patient_dir.name})
+            else:
+                rec = load_edf(path, seizures=seizures)
+                rec.meta["patient_id"] = patient_dir.name
+        except ValueError as exc:          # truncated / failed download: skip, don't abort
+            log.warning("skipping unreadable EDF %s (%s)", path, exc)
+            continue
         yield rec
         count += 1
         if max_files and count >= max_files:
@@ -73,8 +83,9 @@ def iter_patient_recordings(patient_dir: Path, only_with_seizures: bool = False,
 
 def load_chbmit(root: Path, patients: Optional[Sequence[str]] = None,
                 max_files_per_patient: Optional[int] = None,
-                only_with_seizures: bool = False) -> Iterator[EEGRecording]:
+                only_with_seizures: bool = False, lazy: bool = False) -> Iterator[EEGRecording]:
+    """lazy=True: recordings read their samples from disk on demand (for many files)."""
     for pdir in find_patient_dirs(root):
         if patients and pdir.name not in patients:
             continue
-        yield from iter_patient_recordings(pdir, only_with_seizures, max_files_per_patient)
+        yield from iter_patient_recordings(pdir, only_with_seizures, max_files_per_patient, lazy)

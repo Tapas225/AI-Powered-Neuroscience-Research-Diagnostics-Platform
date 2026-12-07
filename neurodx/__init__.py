@@ -11,4 +11,4 @@ Research prototype only. Not a medical device; outputs must not be used
 for clinical decisions.
 """
 
-__version__ = "0.6.0"
+__version__ = "0.6.1"

@@ -36,7 +36,7 @@ def cmd_train(args):
         from .data.chbmit import load_chbmit
         recs = list(load_chbmit(args.data_dir, patients=args.chb_patients,
                                 max_files_per_patient=args.max_files,
-                                only_with_seizures=args.only_seizure_files))
+                                only_with_seizures=args.only_seizure_files, lazy=True))
         if not recs:
             sys.exit(f"No CHB-MIT recordings found under {args.data_dir}")
     params = {"epochs": args.epochs} if MODELS[args.model].family == "deep" and args.epochs else {}
@@ -253,7 +253,8 @@ def _load_recs(args, **synthetic_kw):
     if not args.data_dir:
         sys.exit("--data-dir is required for --source chbmit")
     from .data.chbmit import load_chbmit
-    recs = list(load_chbmit(args.data_dir, patients=args.chb_patients, max_files_per_patient=args.max_files))
+    recs = list(load_chbmit(args.data_dir, patients=args.chb_patients, max_files_per_patient=args.max_files,
+                            lazy=True))
     if not recs:
         sys.exit(f"No CHB-MIT recordings found under {args.data_dir}")
     return recs

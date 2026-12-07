@@ -98,3 +98,27 @@ def test_phase_labels():
     assert set(phase[(starts + 4 <= 60) & (starts + 4 > 40)]) == {1}
     assert set(phase[ictal == 1]) == {2}
     assert phase[0] == 0 and phase[-1] == 0
+
+
+def test_lazy_edf_and_bad_file_skipped(tmp_path):
+    pytest.importorskip("edfio")
+    import mne
+
+    from neurodx.data.chbmit import load_chbmit
+    from neurodx.data.synthetic import make_synthetic_recording
+
+    pdir = tmp_path / "chb99"
+    pdir.mkdir()
+    rec = make_synthetic_recording(duration_sec=60, n_seizures=0, seed=1)
+    raw = mne.io.RawArray(rec.data.astype(float) * 1e-6, mne.create_info(rec.ch_names, 256.0, "eeg"),
+                          verbose="ERROR")
+    mne.export.export_raw(pdir / "chb99_01.edf", raw, overwrite=True, verbose="ERROR")
+    (pdir / "chb99_02.edf").write_text("<Error>NoSuchKey</Error>")          # failed download
+    (pdir / "chb99-summary.txt").write_text(
+        "File Name: chb99_01.edf\nNumber of Seizures in File: 1\nSeizure Start Time: 10 seconds\n"
+        "Seizure End Time: 20 seconds\n\nFile Name: chb99_02.edf\nNumber of Seizures in File: 0\n")
+    [lazy] = list(load_chbmit(tmp_path, lazy=True))                         # bad file skipped
+    assert lazy.seizures == [(10.0, 20.0)] and lazy.duration == pytest.approx(60, abs=1)
+    assert lazy.meta["patient_id"] == "chb99" and lazy.ch_names[0] == "FP1-F7"
+    seg = DataAgent().run(lazy)                                             # reads from disk on demand
+    assert seg.y.sum() > 0
