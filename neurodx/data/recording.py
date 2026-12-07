@@ -65,6 +65,39 @@ def load_edf(path: Path, seizures: Optional[Sequence[Tuple[float, float]]] = Non
     )
 
 
+class LazyEDFRecording:
+    """EDF recording whose samples are read from disk only when `.data` is used
+    (and not kept). Lets benchmarks iterate over many hour-long files without
+    holding them all in memory. Same attributes as EEGRecording."""
+
+    def __init__(self, path: Path, seizures: Optional[Sequence[Tuple[float, float]]] = None,
+                 meta: Optional[Dict] = None):
+        import mne
+
+        self.path = Path(path)
+        info = mne.io.read_raw_edf(str(path), preload=False, verbose="ERROR")
+        self.sfreq = float(info.info["sfreq"])
+        self.ch_names = [normalize_channel_name(c) for c in info.ch_names]
+        self.n_samples = int(info.n_times)
+        self.seizures = list(seizures or [])
+        self.recording_id = self.path.stem
+        self.meta = {"source": "edf", "path": str(path), **(meta or {})}
+
+    @property
+    def data(self) -> np.ndarray:
+        import mne
+        raw = mne.io.read_raw_edf(str(self.path), preload=True, verbose="ERROR")
+        return (raw.get_data() * 1e6).astype(np.float32)
+
+    @property
+    def duration(self) -> float:
+        return self.n_samples / self.sfreq
+
+    @property
+    def n_channels(self) -> int:
+        return len(self.ch_names)
+
+
 def load_npz(path: Path) -> EEGRecording:
     """NPZ with keys: data (ch, samples, µV), sfreq, ch_names, optional seizures (k, 2)."""
     z = np.load(path, allow_pickle=False)

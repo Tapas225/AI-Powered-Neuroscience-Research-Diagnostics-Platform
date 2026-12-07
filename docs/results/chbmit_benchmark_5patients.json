@@ -1,0 +1,475 @@
+{
+  "protocol": "leave-one-patient-out; threshold calibrated on an inner validation patient",
+  "patients": [
+    "chb01",
+    "chb02",
+    "chb03",
+    "chb05",
+    "chb08"
+  ],
+  "folds": 5,
+  "fa_cost_per_hour": 0.5,
+  "ranking": [
+    "rf",
+    "svm",
+    "eegnet"
+  ],
+  "models": {
+    "rf": {
+      "folds": [
+        {
+          "test_patient": "chb01",
+          "val_patient": "chb02",
+          "threshold": 0.6,
+          "default": {
+            "seizures": 7,
+            "detected": 6,
+            "sensitivity": 0.8571428571428571,
+            "false_alarms": 1,
+            "hours": 9.646,
+            "fa_per_hour": 0.10367469185577699,
+            "median_latency_sec": 2.5
+          },
+          "calibrated": {
+            "seizures": 7,
+            "detected": 6,
+            "sensitivity": 0.8571428571428571,
+            "false_alarms": 1,
+            "hours": 9.646,
+            "fa_per_hour": 0.10367469185577699,
+            "median_latency_sec": 3.5
+          },
+          "auroc": 0.9914429129647102,
+          "auprc": 0.8693590229822473
+        },
+        {
+          "test_patient": "chb02",
+          "val_patient": "chb03",
+          "threshold": 0.7,
+          "default": {
+            "seizures": 2,
+            "detected": 2,
+            "sensitivity": 1.0,
+            "false_alarms": 0,
+            "hours": 4.266,
+            "fa_per_hour": 0.0,
+            "median_latency_sec": 3.5
+          },
+          "calibrated": {
+            "seizures": 2,
+            "detected": 2,
+            "sensitivity": 1.0,
+            "false_alarms": 0,
+            "hours": 4.266,
+            "fa_per_hour": 0.0,
+            "median_latency_sec": 5.5
+          },
+          "auroc": 0.959636677090627,
+          "auprc": 0.8633607726434275
+        },
+        {
+          "test_patient": "chb03",
+          "val_patient": "chb05",
+          "threshold": 0.5,
+          "default": {
+            "seizures": 7,
+            "detected": 7,
+            "sensitivity": 1.0,
+            "false_alarms": 14,
+            "hours": 10.0,
+            "fa_per_hour": 1.4,
+            "median_latency_sec": 11.0
+          },
+          "calibrated": {
+            "seizures": 7,
+            "detected": 7,
+            "sensitivity": 1.0,
+            "false_alarms": 14,
+            "hours": 10.0,
+            "fa_per_hour": 1.4,
+            "median_latency_sec": 11.0
+          },
+          "auroc": 0.9560491813302238,
+          "auprc": 0.32246467240662213
+        },
+        {
+          "test_patient": "chb05",
+          "val_patient": "chb08",
+          "threshold": 0.5,
+          "default": {
+            "seizures": 5,
+            "detected": 5,
+            "sensitivity": 1.0,
+            "false_alarms": 11,
+            "hours": 8.003,
+            "fa_per_hour": 1.3745227351614022,
+            "median_latency_sec": 22.0
+          },
+          "calibrated": {
+            "seizures": 5,
+            "detected": 5,
+            "sensitivity": 1.0,
+            "false_alarms": 11,
+            "hours": 8.003,
+            "fa_per_hour": 1.3745227351614022,
+            "median_latency_sec": 22.0
+          },
+          "auroc": 0.984969228023222,
+          "auprc": 0.5962797426361716
+        },
+        {
+          "test_patient": "chb08",
+          "val_patient": "chb01",
+          "threshold": 0.5,
+          "default": {
+            "seizures": 5,
+            "detected": 5,
+            "sensitivity": 1.0,
+            "false_alarms": 0,
+            "hours": 8.0,
+            "fa_per_hour": 0.0,
+            "median_latency_sec": 6.0
+          },
+          "calibrated": {
+            "seizures": 5,
+            "detected": 5,
+            "sensitivity": 1.0,
+            "false_alarms": 0,
+            "hours": 8.0,
+            "fa_per_hour": 0.0,
+            "median_latency_sec": 6.0
+          },
+          "auroc": 0.9264203671418316,
+          "auprc": 0.6512399919291689
+        }
+      ],
+      "pooled_default": {
+        "seizures": 26,
+        "detected": 25,
+        "sensitivity": 0.9615384615384616,
+        "false_alarms": 26,
+        "hours": 39.915,
+        "fa_per_hour": 0.6513841914067393,
+        "median_latency_sec": 6.0
+      },
+      "pooled_calibrated": {
+        "seizures": 26,
+        "detected": 25,
+        "sensitivity": 0.9615384615384616,
+        "false_alarms": 26,
+        "hours": 39.915,
+        "fa_per_hour": 0.6513841914067393,
+        "median_latency_sec": 6.0
+      },
+      "window": {
+        "auroc": 0.9430680941078688,
+        "auprc": 0.5650575365950079
+      },
+      "seconds": 554.2
+    },
+    "svm": {
+      "folds": [
+        {
+          "test_patient": "chb01",
+          "val_patient": "chb02",
+          "threshold": 0.7,
+          "default": {
+            "seizures": 7,
+            "detected": 7,
+            "sensitivity": 1.0,
+            "false_alarms": 1,
+            "hours": 9.646,
+            "fa_per_hour": 0.10367469185577699,
+            "median_latency_sec": 1.0
+          },
+          "calibrated": {
+            "seizures": 7,
+            "detected": 6,
+            "sensitivity": 0.8571428571428571,
+            "false_alarms": 0,
+            "hours": 9.646,
+            "fa_per_hour": 0.0,
+            "median_latency_sec": 3.5
+          },
+          "auroc": 0.9890638774145609,
+          "auprc": 0.8738249013461579
+        },
+        {
+          "test_patient": "chb02",
+          "val_patient": "chb03",
+          "threshold": 0.6,
+          "default": {
+            "seizures": 2,
+            "detected": 2,
+            "sensitivity": 1.0,
+            "false_alarms": 1,
+            "hours": 4.266,
+            "fa_per_hour": 0.23440552155228547,
+            "median_latency_sec": 1.5
+          },
+          "calibrated": {
+            "seizures": 2,
+            "detected": 2,
+            "sensitivity": 1.0,
+            "false_alarms": 0,
+            "hours": 4.266,
+            "fa_per_hour": 0.0,
+            "median_latency_sec": 2.5
+          },
+          "auroc": 0.9828018601329543,
+          "auprc": 0.8057693856331335
+        },
+        {
+          "test_patient": "chb03",
+          "val_patient": "chb05",
+          "threshold": 0.7,
+          "default": {
+            "seizures": 7,
+            "detected": 6,
+            "sensitivity": 0.8571428571428571,
+            "false_alarms": 5,
+            "hours": 10.0,
+            "fa_per_hour": 0.5,
+            "median_latency_sec": 32.0
+          },
+          "calibrated": {
+            "seizures": 7,
+            "detected": 4,
+            "sensitivity": 0.5714285714285714,
+            "false_alarms": 2,
+            "hours": 10.0,
+            "fa_per_hour": 0.2,
+            "median_latency_sec": 36.5
+          },
+          "auroc": 0.9679708279286716,
+          "auprc": 0.40675516276318696
+        },
+        {
+          "test_patient": "chb05",
+          "val_patient": "chb08",
+          "threshold": 0.7,
+          "default": {
+            "seizures": 5,
+            "detected": 5,
+            "sensitivity": 1.0,
+            "false_alarms": 29,
+            "hours": 8.003,
+            "fa_per_hour": 3.623741756334606,
+            "median_latency_sec": 11.0
+          },
+          "calibrated": {
+            "seizures": 5,
+            "detected": 5,
+            "sensitivity": 1.0,
+            "false_alarms": 14,
+            "hours": 8.003,
+            "fa_per_hour": 1.7493925720236028,
+            "median_latency_sec": 17.0
+          },
+          "auroc": 0.9618375554253571,
+          "auprc": 0.5231947011165443
+        },
+        {
+          "test_patient": "chb08",
+          "val_patient": "chb01",
+          "threshold": 0.5,
+          "default": {
+            "seizures": 5,
+            "detected": 5,
+            "sensitivity": 1.0,
+            "false_alarms": 6,
+            "hours": 8.0,
+            "fa_per_hour": 0.75,
+            "median_latency_sec": 4.0
+          },
+          "calibrated": {
+            "seizures": 5,
+            "detected": 5,
+            "sensitivity": 1.0,
+            "false_alarms": 6,
+            "hours": 8.0,
+            "fa_per_hour": 0.75,
+            "median_latency_sec": 4.0
+          },
+          "auroc": 0.9317454620038971,
+          "auprc": 0.6728368143707546
+        }
+      ],
+      "pooled_default": {
+        "seizures": 26,
+        "detected": 25,
+        "sensitivity": 0.9615384615384616,
+        "false_alarms": 42,
+        "hours": 39.915,
+        "fa_per_hour": 1.0522360015031944,
+        "median_latency_sec": 4.0
+      },
+      "pooled_calibrated": {
+        "seizures": 26,
+        "detected": 22,
+        "sensitivity": 0.8461538461538461,
+        "false_alarms": 22,
+        "hours": 39.915,
+        "fa_per_hour": 0.5511712388826255,
+        "median_latency_sec": 4.0
+      },
+      "window": {
+        "auroc": 0.9465932123462825,
+        "auprc": 0.6026947569186237
+      },
+      "seconds": 501.9
+    },
+    "eegnet": {
+      "folds": [
+        {
+          "test_patient": "chb01",
+          "val_patient": "chb02",
+          "threshold": 0.8,
+          "default": {
+            "seizures": 7,
+            "detected": 7,
+            "sensitivity": 1.0,
+            "false_alarms": 75,
+            "hours": 9.646,
+            "fa_per_hour": 7.775601889183274,
+            "median_latency_sec": -1.0
+          },
+          "calibrated": {
+            "seizures": 7,
+            "detected": 7,
+            "sensitivity": 1.0,
+            "false_alarms": 6,
+            "hours": 9.646,
+            "fa_per_hour": 0.6220481511346619,
+            "median_latency_sec": 1.0
+          },
+          "auroc": 0.989430757353876,
+          "auprc": 0.8679715607503053
+        },
+        {
+          "test_patient": "chb02",
+          "val_patient": "chb03",
+          "threshold": 0.8,
+          "default": {
+            "seizures": 2,
+            "detected": 2,
+            "sensitivity": 1.0,
+            "false_alarms": 17,
+            "hours": 4.266,
+            "fa_per_hour": 3.9848938663888527,
+            "median_latency_sec": 2.5
+          },
+          "calibrated": {
+            "seizures": 2,
+            "detected": 1,
+            "sensitivity": 0.5,
+            "false_alarms": 8,
+            "hours": 4.266,
+            "fa_per_hour": 1.8752441724182838,
+            "median_latency_sec": 8.0
+          },
+          "auroc": 0.9842468944315965,
+          "auprc": 0.6859221701899515
+        },
+        {
+          "test_patient": "chb03",
+          "val_patient": "chb05",
+          "threshold": 0.8,
+          "default": {
+            "seizures": 7,
+            "detected": 7,
+            "sensitivity": 1.0,
+            "false_alarms": 50,
+            "hours": 10.0,
+            "fa_per_hour": 5.0,
+            "median_latency_sec": -2.0
+          },
+          "calibrated": {
+            "seizures": 7,
+            "detected": 7,
+            "sensitivity": 1.0,
+            "false_alarms": 23,
+            "hours": 10.0,
+            "fa_per_hour": 2.3,
+            "median_latency_sec": 0.0
+          },
+          "auroc": 0.9950277111748752,
+          "auprc": 0.8227342762681442
+        },
+        {
+          "test_patient": "chb05",
+          "val_patient": "chb08",
+          "threshold": 0.7,
+          "default": {
+            "seizures": 5,
+            "detected": 5,
+            "sensitivity": 1.0,
+            "false_alarms": 54,
+            "hours": 8.003,
+            "fa_per_hour": 6.747657063519611,
+            "median_latency_sec": 11.0
+          },
+          "calibrated": {
+            "seizures": 5,
+            "detected": 5,
+            "sensitivity": 1.0,
+            "false_alarms": 44,
+            "hours": 8.003,
+            "fa_per_hour": 5.498090940645609,
+            "median_latency_sec": 13.0
+          },
+          "auroc": 0.9644811319327706,
+          "auprc": 0.6996889349375415
+        },
+        {
+          "test_patient": "chb08",
+          "val_patient": "chb01",
+          "threshold": 0.7,
+          "default": {
+            "seizures": 5,
+            "detected": 5,
+            "sensitivity": 1.0,
+            "false_alarms": 14,
+            "hours": 8.0,
+            "fa_per_hour": 1.75,
+            "median_latency_sec": 8.0
+          },
+          "calibrated": {
+            "seizures": 5,
+            "detected": 5,
+            "sensitivity": 1.0,
+            "false_alarms": 3,
+            "hours": 8.0,
+            "fa_per_hour": 0.375,
+            "median_latency_sec": 10.0
+          },
+          "auroc": 0.8867190000714767,
+          "auprc": 0.40160353665578213
+        }
+      ],
+      "pooled_default": {
+        "seizures": 26,
+        "detected": 26,
+        "sensitivity": 1.0,
+        "false_alarms": 210,
+        "hours": 39.915,
+        "fa_per_hour": 5.261180007515971,
+        "median_latency_sec": 2.5
+      },
+      "pooled_calibrated": {
+        "seizures": 26,
+        "detected": 25,
+        "sensitivity": 0.9615384615384616,
+        "false_alarms": 84,
+        "hours": 39.915,
+        "fa_per_hour": 2.104472003006389,
+        "median_latency_sec": 8.0
+      },
+      "window": {
+        "auroc": 0.8655400255060652,
+        "auprc": 0.5604613367380245
+      },
+      "seconds": 2971.5
+    }
+  }
+}

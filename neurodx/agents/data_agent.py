@@ -52,11 +52,12 @@ class DataAgent(Agent):
         index = {}
         for i, name in enumerate(rec.ch_names):
             index.setdefault(normalize_channel_name(name), i)
-        out = np.zeros((len(self.cfg.channels), rec.data.shape[1]), dtype=np.float64)
+        data = rec.data          # read once (lazy recordings load from disk on access)
+        out = np.zeros((len(self.cfg.channels), data.shape[1]), dtype=np.float64)
         missing = []
         for j, ch in enumerate(self.cfg.channels):
             if ch in index:
-                out[j] = rec.data[index[ch]]
+                out[j] = data[index[ch]]
             else:
                 missing.append(ch)
         if len(missing) == len(self.cfg.channels):
